@@ -1,0 +1,15 @@
+== load ==
+PASS  sql/schema.sql
+PASS  sql/90-validation-setup.sql
+PASS  sql/91-validation-helpers.sql
+PASS  fixtures/company.sql
+== critical gates ==
+PASS  tests/01-structure-and-rls.sql
+PASS  tests/02-approval-and-idempotency.sql
+PASS  tests/03-entity-bitemporal-evidence-erasure.sql
+PASS  tests/04-jobs-and-audit.sql
+== backup and restore ==
+NOTICE:  database "company_brain_restore" does not exist, skipping
+PASS  tests/05-backup-restore.sql
+ALL PHASE 0 GATES PASSED
+container cb-phase0 left running for inspection; remove with docker rm -f cb-phase0

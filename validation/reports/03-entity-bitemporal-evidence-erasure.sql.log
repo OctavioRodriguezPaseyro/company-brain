@@ -1,0 +1,121 @@
+BEGIN
+SET
+SET
+SET
+SET
+SET
+SET
+ assert_true 
+-------------
+ 
+(1 row)
+
+ assert_true 
+-------------
+ 
+(1 row)
+
+ assert_true 
+-------------
+ 
+(1 row)
+
+ assert_true 
+-------------
+ 
+(1 row)
+
+   gate   
+----------
+ G11 PASS
+(1 row)
+
+ROLLBACK
+RESET
+BEGIN
+SET
+SET
+SET
+SET
+SET
+ assert_true 
+-------------
+ 
+(1 row)
+
+ assert_true 
+-------------
+ 
+(1 row)
+
+ assert_true 
+-------------
+ 
+(1 row)
+
+   gate   
+----------
+ G12 PASS
+(1 row)
+
+ROLLBACK
+RESET
+BEGIN
+SET
+SET
+SET
+SET
+SET
+UPDATE 1
+ assert_true 
+-------------
+ 
+(1 row)
+
+ assert_true 
+-------------
+ 
+(1 row)
+
+   gate   
+----------
+ G13 PASS
+(1 row)
+
+ROLLBACK
+RESET
+BEGIN
+SET
+SET
+SET
+SET
+SET
+SET
+ assert_true 
+-------------
+ 
+(1 row)
+
+ assert_true 
+-------------
+ 
+(1 row)
+
+UPDATE 1
+ assert_true 
+-------------
+ 
+(1 row)
+
+ assert_true 
+-------------
+ 
+(1 row)
+
+   gate   
+----------
+ G14 PASS
+(1 row)
+
+ROLLBACK
+RESET

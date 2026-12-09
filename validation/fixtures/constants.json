@@ -1,0 +1,36 @@
+{
+  "fixtureVersion": "phase0-v1",
+  "dedupTrigramThreshold": 0.85,
+  "dedupNormalization": ["NFC", "CRLF_to_LF", "lowercase", "strip_trailing_line_whitespace"],
+  "structuredSchemaVersion": "struct-v1",
+  "canonicalizationVersion": "CH-CANON-v1",
+  "hashAlgorithm": "SHA-256",
+  "languageSynonymMap": {
+    "en": { "refund": "reimbursement" },
+    "es": { "reembolso": "refund" }
+  },
+  "expectedHashes": {
+    "pricingUSD50": "fn_test_hash('pricing-v1|USD-50')",
+    "pricingUSD65": "fn_test_hash('pricing-v2|USD-65')"
+  },
+  "kmsStub": {
+    "provider": "local-destroyable-stub",
+    "keys": ["alice-key"],
+    "destroyVerifiable": true
+  },
+  "crashHook": { "payloadField": "crashAfterMs", "enabledOnlyInTest": true },
+  "identifiers": {
+    "orgA": "aaaaaaaa-0000-4000-8000-000000000001",
+    "orgB": "bbbbbbbb-0000-4000-8000-000000000001",
+    "alice": "10000000-0000-4000-8000-000000000001",
+    "bob": "20000000-0000-4000-8000-000000000001",
+    "carol": "30000000-0000-4000-8000-000000000001",
+    "dave": "40000000-0000-4000-8000-000000000001",
+    "erin": "50000000-0000-4000-8000-000000000001",
+    "globalA": "a1000000-0000-4000-8000-000000000001",
+    "projectA": "a2000000-0000-4000-8000-000000000001",
+    "projectSecret": "a3000000-0000-4000-8000-000000000001",
+    "personalAlice": "a4000000-0000-4000-8000-000000000001",
+    "agent01": "a5000000-0000-4000-8000-000000000001"
+  }
+}

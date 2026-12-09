@@ -1,0 +1,72 @@
+BEGIN
+SET
+SET
+SET
+SET
+SET
+SET
+ assert_true 
+-------------
+ 
+(1 row)
+
+SET
+INSERT 0 1
+SET
+ assert_true 
+-------------
+ 
+(1 row)
+
+DO
+ assert_true 
+-------------
+ 
+(1 row)
+
+ assert_true 
+-------------
+ 
+(1 row)
+
+    gate    
+------------
+ G7/G8 PASS
+(1 row)
+
+ROLLBACK
+RESET
+BEGIN
+SET
+SET
+SET
+SET
+SET
+DO
+  gate   
+---------
+ G9 PASS
+(1 row)
+
+ROLLBACK
+RESET
+BEGIN
+SET
+SET
+SET
+SET
+SET
+INSERT 0 1
+ assert_true 
+-------------
+ 
+(1 row)
+
+DO
+   gate   
+----------
+ G10 PASS
+(1 row)
+
+ROLLBACK
+RESET

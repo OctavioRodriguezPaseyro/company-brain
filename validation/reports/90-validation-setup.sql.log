@@ -1,0 +1,17 @@
+NOTICE:  role "app_runtime" does not exist, skipping
+DROP ROLE
+NOTICE:  role "app_migrate" does not exist, skipping
+DROP ROLE
+CREATE ROLE
+CREATE ROLE
+GRANT ROLE
+NOTICE:  role "cb_login" does not exist, skipping
+DROP ROLE
+CREATE ROLE
+GRANT ROLE
+GRANT
+GRANT
+GRANT
+GRANT
+CREATE FUNCTION
+CREATE FUNCTION

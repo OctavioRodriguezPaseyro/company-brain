@@ -1,0 +1,27 @@
+SET
+INSERT 0 0
+RESET
+BEGIN
+SET
+SET
+SET
+SET
+SET
+SET
+DO
+   gate   
+----------
+ G15 PASS
+(1 row)
+
+ROLLBACK
+RESET
+BEGIN
+SET
+DO
+   gate   
+----------
+ G16 PASS
+(1 row)
+
+ROLLBACK
