@@ -1,5 +1,8 @@
 # Phase 0 findings
 
+**Phase 0.1 status:** `P0-001`…`P0-010` are corrected in the authoritative design artifact (`docs/design/03-POSTGRESQL-SCHEMA.md §18`) and the executable schema is regenerated from it. `P0-011` is explicitly accepted as a threat-model boundary in `docs/design/05 §3.6`. The original Phase 0 report is preserved at `phase0-report.md`.
+
+
 Design documents are frozen. Defects found by applying the extracted DDL to PostgreSQL 17 are corrected in `validation/sql/schema.sql` only. This file is the design delta that must be applied in a controlled update after validation.
 
 ## Structural defects in the design artifact
