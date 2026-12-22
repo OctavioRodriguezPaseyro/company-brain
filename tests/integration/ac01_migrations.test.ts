@@ -8,6 +8,7 @@ describe('AC-1 migrations apply cleanly to a fresh PostgreSQL database', () => {
       '1700000000000_initial',
       '1700000000001_api_tokens',
       '1700000000002_runtime_write_paths',
+      '1700000000003_security_reviews',
     ]);
   });
 

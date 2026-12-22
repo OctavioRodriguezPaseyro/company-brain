@@ -166,6 +166,116 @@ export async function reject(client: PoolClient, identity: Identity, taskId: str
   return { knowledgeId: String(row.target_id), status: 'REJECTED' };
 }
 
+async function orgRole(client: PoolClient, identity: Identity): Promise<string> {
+  const role = await client.query(
+    `SELECT role FROM organization_members
+      WHERE organization_id=$1 AND user_id=$2 AND revoked_at IS NULL`,
+    [identity.organizationId, identity.actorId],
+  );
+  return String(role.rows[0]?.role ?? 'MEMBER');
+}
+
+/** Security action: quarantine a pending (or approved) revision. */
+export async function quarantine(
+  client: PoolClient,
+  identity: Identity,
+  taskId: string,
+  securityRationale: string,
+  signalId?: string,
+): Promise<unknown> {
+  await assertHuman(client, identity);
+  if (!securityRationale) fail('VALIDATION_ERROR', 'security rationale required');
+  const task = await client.query(
+    `SELECT t.*, i.workspace_id, i.organization_id, r.content_hash, r.hash_algorithm,
+            r.canonicalization_version, r.status AS revision_status
+       FROM review_tasks t
+       JOIN knowledge_items i ON i.knowledge_id=t.target_id
+       JOIN knowledge_revisions r ON r.revision_id=t.revision_id
+      WHERE t.review_task_id=$1 FOR UPDATE OF t`,
+    [taskId],
+  );
+  const row = task.rows[0];
+  if (!row) fail('NOT_FOUND', 'review task not found');
+  if (!['CREATED', 'ASSIGNED', 'IN_PROGRESS'].includes(String(row.status))) {
+    fail('CONFLICT', 'review task already decided');
+  }
+  if (!await permission(client, 'quarantine', String(row.workspace_id))) fail('FORBIDDEN', 'quarantine permission required');
+  if (!['PENDING_REVIEW', 'APPROVED'].includes(String(row.revision_status))) {
+    fail('STALE_REVISION', 'revision cannot be quarantined from its current state');
+  }
+
+  const reviewId = randomUUID();
+  await client.query(
+    `INSERT INTO reviews(review_id, organization_id, target_type, target_id, revision_id, content_hash,
+        hash_algorithm, canonicalization_version, decision, reviewer_id, reviewer_role, decision_context, comments)
+     VALUES ($1,$2,'KNOWLEDGE_REVISION',$3,$4,$5,$6,$7,'QUARANTINE',$8,$9,$10::jsonb,$11)`,
+    [reviewId, row.organization_id, row.target_id, row.revision_id, row.content_hash, row.hash_algorithm,
+     row.canonicalization_version, identity.actorId, await orgRole(client, identity),
+     JSON.stringify(signalId ? { signalId } : {}), securityRationale],
+  );
+  await client.query(`UPDATE knowledge_revisions SET status='QUARANTINED' WHERE revision_id=$1`, [row.revision_id]);
+  await client.query(`UPDATE knowledge_items SET status='QUARANTINED' WHERE knowledge_id=$1`, [row.target_id]);
+  await client.query(`UPDATE review_tasks SET status='DECIDED', review_id=$1 WHERE review_task_id=$2`, [reviewId, taskId]);
+  await audit(client, identity, 'revision.quarantined', String(row.target_id), String(row.content_hash));
+  return { knowledgeId: String(row.target_id), revisionId: String(row.revision_id), status: 'QUARANTINED', reviewId };
+}
+
+/**
+ * Security release: requires release permission, a different actor than the
+ * one who quarantined, and a written rationale. The revision returns to
+ * PENDING_REVIEW -- it is never restored to APPROVED without a new approval.
+ */
+export async function release(
+  client: PoolClient,
+  identity: Identity,
+  knowledgeId: string,
+  securityRationale: string,
+): Promise<unknown> {
+  await assertHuman(client, identity);
+  if (!securityRationale) fail('VALIDATION_ERROR', 'security rationale required');
+  const item = await client.query(
+    `SELECT knowledge_id, organization_id, workspace_id, status FROM knowledge_items
+      WHERE knowledge_id=$1 FOR UPDATE`,
+    [knowledgeId],
+  );
+  const row = item.rows[0];
+  if (!row) fail('NOT_FOUND', 'knowledge item not found');
+  if (row.status !== 'QUARANTINED') fail('CONFLICT', 'knowledge item is not quarantined');
+  if (!await permission(client, 'release', String(row.workspace_id))) fail('FORBIDDEN', 'release permission required');
+
+  const last = await client.query(
+    `SELECT r.review_id, r.revision_id, r.content_hash, r.hash_algorithm, r.canonicalization_version, r.reviewer_id
+       FROM reviews r
+      WHERE r.target_type='KNOWLEDGE_REVISION' AND r.target_id=$1 AND r.decision='QUARANTINE'
+      ORDER BY r.created_at DESC LIMIT 1`,
+    [knowledgeId],
+  );
+  const quarantineReview = last.rows[0];
+  if (!quarantineReview) fail('CONFLICT', 'no quarantine record to release');
+  if (String(quarantineReview.reviewer_id) === identity.actorId) {
+    fail('FORBIDDEN', 'the actor who quarantined cannot release the same target');
+  }
+
+  const reviewId = randomUUID();
+  await client.query(
+    `INSERT INTO reviews(review_id, organization_id, target_type, target_id, revision_id, content_hash,
+        hash_algorithm, canonicalization_version, decision, reviewer_id, reviewer_role, comments)
+     VALUES ($1,$2,'KNOWLEDGE_REVISION',$3,$4,$5,$6,$7,'RELEASE',$8,$9,$10)`,
+    [reviewId, row.organization_id, knowledgeId, quarantineReview.revision_id, quarantineReview.content_hash,
+     quarantineReview.hash_algorithm, quarantineReview.canonicalization_version, identity.actorId,
+     await orgRole(client, identity), securityRationale],
+  );
+  await client.query(`UPDATE knowledge_revisions SET status='PENDING_REVIEW' WHERE revision_id=$1`, [quarantineReview.revision_id]);
+  await client.query(`UPDATE knowledge_items SET status='PENDING_REVIEW' WHERE knowledge_id=$1`, [knowledgeId]);
+  await client.query(
+    `INSERT INTO review_tasks(organization_id, target_type, target_id, revision_id, content_hash, status, workspace_id)
+     VALUES ($1,'KNOWLEDGE_REVISION',$2,$3,$4,'CREATED',$5)`,
+    [row.organization_id, knowledgeId, quarantineReview.revision_id, quarantineReview.content_hash, row.workspace_id],
+  );
+  await audit(client, identity, 'revision.released', knowledgeId, String(quarantineReview.content_hash));
+  return { knowledgeId, revisionId: String(quarantineReview.revision_id), status: 'PENDING_REVIEW', reviewId };
+}
+
 async function audit(client: PoolClient, identity: Identity, action: string, targetId: string, afterHash?: string): Promise<void> {
   await client.query(
     `INSERT INTO audit_events(organization_id, actor_type, actor_id, action, target_type, target_id, after_hash, request_id)
