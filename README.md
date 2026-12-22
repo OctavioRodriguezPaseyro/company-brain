@@ -37,9 +37,6 @@ npm run bench                   # latency benchmark on a seeded 5k-item corpus
 The reviewer web UI is at `http://localhost:3000/ui`; sign in with an API token
 (printed by `npm run bootstrap` or issued via `POST /v1/tokens`).
 
-```sh
-```
-
 Or run the whole stack (API + PostgreSQL) in Docker:
 
 ```sh
