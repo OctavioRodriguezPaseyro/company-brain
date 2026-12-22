@@ -31,6 +31,7 @@
 | `P2-002` | Concurrent identical ingests could let the loser supersede the winner's revision | Transaction-scoped advisory lock per source; concurrency test proves one revision |
 | `P2-003` | Job and relationship status updates reused one parameter in enum and text contexts | Explicit casts at each use |
 | `P2-004` | Audit helpers were duplicated in four services | One `writeAuditEvent` in `src/services/audit.ts` |
+| `P2-005` | `jobs.run_after` defaulted to the application clock; with clock skew the job was not claimable | Default to the database clock (`coalesce($6, now())`) |
 
 ## 3. Design notes
 
@@ -40,16 +41,11 @@
 
 ## 4. Remaining
 
-The Phase 2 gate (06 §11) is exercised by the acceptance corpus, but the phase is
-not closed: the following are still open.
+The Phase 2 gate (06 §11) is exercised by the acceptance corpus. Recorded
+limitations before the phase can be declared complete:
 
-Recorded limitations:
-
-- S11 is partial: there is no source-health reporting endpoint or operator
-  runbook yet.
 - Near-duplicate conflicts are only recorded for actors with `review` permission
   (RLS on `conflicts`); proposals from plain contributors are not scanned.
-- The manual connector, parser adapters and proposal pipeline are not yet
-  connected by one fetch -> parse -> extract -> propose worker handler; each
-  layer is exercised by its own tests.
+- The worker runs in-process handlers; there is no separate queue UI or metrics.
 - DOCX/XLSX and OCR are not implemented (owner decision, plan §7).
+- The `@fastify/otel` observability and backup/PITR work belong to Phase 8.

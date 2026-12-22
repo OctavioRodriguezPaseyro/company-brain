@@ -44,6 +44,7 @@ export function sha256Hex(value: string): string {
 export interface ApiResponse<T = any> {
   status: number;
   body: T;
+  headers: Record<string, string | string[] | undefined>;
 }
 
 export async function api<T = any>(
@@ -65,7 +66,7 @@ export async function api<T = any>(
   } catch {
     body = res.body as unknown as T;
   }
-  return { status: res.statusCode, body };
+  return { status: res.statusCode, body, headers: res.headers };
 }
 
 export interface SeededActor {

@@ -1,0 +1,266 @@
+import { randomBytes } from 'node:crypto';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { Pool, PoolClient } from 'pg';
+import { authenticate } from '../auth.js';
+import { withActor, type Identity } from '../db.js';
+import { HttpError, fail } from '../errors.js';
+import { getKnowledge, listRevisions, search } from '../services/knowledge.js';
+import { approve, getReviewTask, listReviewTasks, reject } from '../services/reviews.js';
+import { badge, html, layout } from './html.js';
+
+const SESSION_COOKIE = 'cb_session';
+const CSRF_COOKIE = 'cb_csrf';
+const COOKIE_MAX_AGE = 8 * 60 * 60;
+
+type FormBody = Record<string, string | undefined>;
+
+/** Rendered response, applied only after the transaction has committed. */
+interface UiResponse {
+  status: number;
+  body?: string;
+  location?: string;
+  cookies?: string[];
+}
+
+function cookies(request: FastifyRequest): Record<string, string> {
+  const jar: Record<string, string> = {};
+  for (const part of (request.headers.cookie ?? '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) jar[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return jar;
+}
+
+function cookie(name: string, value: string, httpOnly: boolean): string {
+  return `${name}=${encodeURIComponent(value)}; Path=/ui; SameSite=Strict; Max-Age=${COOKIE_MAX_AGE}${httpOnly ? '; HttpOnly' : ''}`;
+}
+
+async function identityOf(pool: Pool, request: FastifyRequest): Promise<Identity | null> {
+  const token = cookies(request)[SESSION_COOKIE];
+  if (!token) return null;
+  try {
+    return await authenticate(pool, `Bearer ${token}`);
+  } catch {
+    return null;
+  }
+}
+
+/** Double-submit cookie: the hidden form field must match the cookie. */
+function assertCsrf(request: FastifyRequest): void {
+  const jar = cookies(request);
+  const token = (request.body as FormBody | undefined)?.csrf;
+  if (!jar[CSRF_COOKIE] || !token || jar[CSRF_COOKIE] !== token) fail('FORBIDDEN', 'invalid csrf token');
+}
+
+export function registerWebUi(app: FastifyInstance, pool: Pool): void {
+  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_request, body, done) => {
+    done(null, Object.fromEntries(new URLSearchParams(String(body))));
+  });
+
+  const page = (status: number, options: Parameters<typeof layout>[0]): UiResponse =>
+    ({ status, body: layout(options) });
+  const redirect = (location: string, cookieHeaders?: string[]): UiResponse =>
+    ({ status: 303, location, cookies: cookieHeaders });
+
+  function send(reply: FastifyReply, response: UiResponse): FastifyReply {
+    if (response.cookies) reply.header('set-cookie', response.cookies);
+    if (response.location) reply.header('location', response.location);
+    reply.code(response.status);
+    if (response.body === undefined) return reply.send();
+    return reply.type('text/html; charset=utf-8').send(response.body);
+  }
+
+  const authed = (
+    handler: (identity: Identity, request: FastifyRequest, reply: FastifyReply, client: PoolClient) => Promise<UiResponse>,
+  ) => async (request: FastifyRequest, reply: FastifyReply) => {
+    const identity = await identityOf(pool, request);
+    if (!identity) return send(reply, redirect('/ui/login'));
+    try {
+      // The response is sent only after this transaction commits.
+      const response = await withActor(pool, identity, (client) => handler(identity, request, reply, client));
+      return send(reply, response);
+    } catch (error) {
+      if (error instanceof HttpError) {
+        return send(reply, page(error.status, {
+          title: 'Error',
+          identity,
+          csrf: cookies(request)[CSRF_COOKIE],
+          body: html`<h1>${error.code}</h1><p class="error">${error.message}</p><p><a href="/ui">Back to overview</a></p>`,
+        }));
+      }
+      throw error;
+    }
+  };
+
+  app.get('/ui/login', async (_request, reply) => send(reply, page(200, {
+    title: 'Sign in',
+    body: html`<h1>Sign in</h1>
+      <p>Paste an API token issued by <code>npm run bootstrap</code> or <code>POST /v1/tokens</code>.</p>
+      <form method="post" action="/ui/login">
+        <label>API token <input type="password" name="token" required autofocus></label>
+        <button type="submit">Sign in</button>
+      </form>`,
+  })));
+
+  app.post('/ui/login', async (request, reply) => {
+    const token = String((request.body as FormBody | undefined)?.token ?? '');
+    try {
+      await authenticate(pool, `Bearer ${token}`);
+    } catch {
+      return send(reply, page(401, {
+        title: 'Sign in',
+        body: html`<p class="error">Invalid or expired token.</p><p><a href="/ui/login">Try again</a></p>`,
+      }));
+    }
+    return send(reply, redirect('/ui', [
+      cookie(SESSION_COOKIE, token, true),
+      cookie(CSRF_COOKIE, randomBytes(24).toString('base64url'), true),
+    ]));
+  });
+
+  app.post('/ui/logout', authed(async (_identity, request) => {
+    assertCsrf(request);
+    return redirect('/ui/login', [cookie(SESSION_COOKIE, '', true), cookie(CSRF_COOKIE, '', true)]);
+  }));
+
+  app.get('/ui', authed(async (identity, request, _reply, client) => {
+    const workspaces = await client.query(`SELECT workspace_id, kind, name, visibility FROM workspaces ORDER BY name`);
+    const pending = await client.query(
+      `SELECT count(*)::int AS n FROM review_tasks WHERE status IN ('CREATED','ASSIGNED','IN_PROGRESS')`,
+    );
+    return page(200, {
+      title: 'Overview',
+      identity,
+      csrf: cookies(request)[CSRF_COOKIE],
+      body: html`<h1>Overview</h1>
+        <p><a href="/ui/review">Review queue</a> (${pending.rows[0].n} pending) · <a href="/ui/search">Search</a></p>
+        <h2>Workspaces</h2>
+        <table>
+          <tr><th>Name</th><th>Kind</th><th>Visibility</th></tr>
+          ${workspaces.rows.map((w: any) => html`<tr><td>${w.name}</td><td>${w.kind}</td><td>${w.visibility}</td></tr>`)}
+        </table>`,
+    });
+  }));
+
+  app.get('/ui/search', authed(async (identity, request, _reply, client) => {
+    const q = String((request.query as { q?: string }).q ?? '');
+    const found = q
+      ? await search(client, identity, { query: q }) as { results: any[] }
+      : { results: [] };
+    return page(200, {
+      title: 'Search',
+      identity,
+      csrf: cookies(request)[CSRF_COOKIE],
+      body: html`<h1>Search</h1>
+        <form method="get" action="/ui/search">
+          <input type="search" name="q" value="${q}" placeholder="Search knowledge">
+          <button type="submit">Search</button>
+        </form>
+        ${q ? html`<p class="muted">${found.results.length} result(s) for “${q}”</p>` : ''}
+        <table>
+          ${found.results.map((r: any) => html`<tr>
+            <td><a href="/ui/knowledge/${r.knowledge_id}">${r.title}</a></td>
+            <td>${badge(r.status)}</td>
+            <td>${String(r.content).slice(0, 160)}</td>
+          </tr>`)}
+        </table>`,
+    });
+  }));
+
+  app.get('/ui/knowledge/:id', authed(async (identity, request, _reply, client) => {
+    const id = String((request.params as { id: string }).id);
+    const item = await getKnowledge(client, id) as any;
+    const revisions = await listRevisions(client, id) as any[];
+    const workspace = await client.query(`SELECT kind, name FROM workspaces WHERE workspace_id=$1`, [item.workspace_id]);
+    const ws = workspace.rows[0];
+    return page(200, {
+      title: item.revision?.title ?? 'Knowledge',
+      identity,
+      csrf: cookies(request)[CSRF_COOKIE],
+      body: html`<h1>${item.revision?.title ?? 'Knowledge'}</h1>
+        <p>${badge(item.status)}
+          ${ws?.kind === 'PERSONAL' ? html`<span class="badge danger">PRIVATE</span>` : ''}
+          <small class="muted">${ws?.name ?? ''}</small></p>
+        ${item.revision ? html`
+          <p>Content hash: <code>${item.revision.content_hash}</code></p>
+          <pre>${item.revision.content}</pre>
+          <h2>Claims</h2>
+          <table>${item.claims.map((c: any) => html`<tr><td>${c.predicate}</td><td>${c.object_kind}</td></tr>`)}</table>
+          <h2>Evidence</h2>
+          <table>${item.evidence.map((e: any) => html`<tr><td><code>${e.quote}</code></td><td>${e.source_title ?? ''}</td><td>${e.status}</td></tr>`)}</table>`
+        : html`<p class="muted">No approved revision yet.</p>`}
+        <h2>Revisions</h2>
+        <table>${revisions.map((r: any) => html`<tr>
+          <td>v${r.revision_number}</td><td>${badge(r.status)}</td><td><code>${r.content_hash}</code></td>
+        </tr>`)}</table>
+        <p><a href="/ui/search">Back to search</a></p>`,
+    });
+  }));
+
+  app.get('/ui/review', authed(async (identity, request, _reply, client) => {
+    const tasks = await listReviewTasks(client) as any[];
+    return page(200, {
+      title: 'Review queue',
+      identity,
+      csrf: cookies(request)[CSRF_COOKIE],
+      body: html`<h1>Review queue</h1>
+        ${tasks.length === 0 ? html`<p class="muted">Queue clear.</p>` : html`
+          <table>
+            <tr><th>Title</th><th>Status</th><th>Hash</th></tr>
+            ${tasks.map((t: any) => html`<tr>
+              <td><a href="/ui/review/${t.review_task_id}">${t.title}</a></td>
+              <td>${badge(t.status)}</td>
+              <td><code>${String(t.content_hash).slice(0, 16)}…</code></td>
+            </tr>`)}
+          </table>`}`,
+    });
+  }));
+
+  app.get('/ui/review/:id', authed(async (identity, request, _reply, client) => {
+    const id = String((request.params as { id: string }).id);
+    const task = await getReviewTask(client, id) as any;
+    const csrf = cookies(request)[CSRF_COOKIE] ?? '';
+    return page(200, {
+      title: `Review ${task.title}`,
+      identity,
+      csrf,
+      body: html`<h1>Review: ${task.title}</h1>
+        <p>${badge(task.status)} <small class="muted">workspace ${task.workspace_id}</small></p>
+        <p>Content hash (exact): <code>${task.content_hash}</code></p>
+        <pre>${task.content}</pre>
+        <h2>Claims</h2>
+        <table>${task.claims.map((c: any) => html`<tr><td>${c.predicate}</td><td>${c.object_kind}</td></tr>`)}</table>
+        <h2>Evidence</h2>
+        <table>${task.evidence.map((e: any) => html`<tr><td><code>${e.quote}</code></td><td>${e.source_title ?? ''}</td></tr>`)}</table>
+        <h2>Decision</h2>
+        <form method="post" action="/ui/review/${id}/approve">
+          <input type="hidden" name="csrf" value="${csrf}">
+          <input type="hidden" name="expectedCurrentRevisionId" value="${task.current_revision_id ?? ''}">
+          <label>Comment <input name="comment"></label>
+          <button type="submit">Approve this exact hash</button>
+        </form>
+        <form method="post" action="/ui/review/${id}/reject">
+          <input type="hidden" name="csrf" value="${csrf}">
+          <label>Rationale <textarea name="rationale" required></textarea></label>
+          <button type="submit">Reject</button>
+        </form>`,
+    });
+  }));
+
+  app.post('/ui/review/:id/approve', authed(async (identity, request, _reply, client) => {
+    assertCsrf(request);
+    const id = String((request.params as { id: string }).id);
+    const body = (request.body ?? {}) as FormBody;
+    const expected = body.expectedCurrentRevisionId ? body.expectedCurrentRevisionId : null;
+    await approve(client, identity, id, expected, body.comment || undefined);
+    return redirect('/ui/review');
+  }));
+
+  app.post('/ui/review/:id/reject', authed(async (identity, request, _reply, client) => {
+    assertCsrf(request);
+    const id = String((request.params as { id: string }).id);
+    const body = (request.body ?? {}) as FormBody;
+    await reject(client, identity, id, body.rationale ?? '');
+    return redirect('/ui/review');
+  }));
+}

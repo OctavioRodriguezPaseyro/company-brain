@@ -108,7 +108,8 @@ describe('candidate extraction and proposal pipeline (Phase 2 S8-S9)', () => {
   });
 
   it('records a DUPLICATE conflict for near-identical content and never merges', async () => {
-    const content = 'Vacation policy: employees receive 25 paid days per calendar year, pro rata on entry.';
+    // Unique per run: the near-duplicate scan considers the whole corpus.
+    const content = `Vacation policy ${randomUUID()}: employees receive 25 paid days per calendar year, pro rata on entry.`;
     const existing = await createApprovedItem(OWNER_TOKEN, { type: 'NOTE', title: 'Vacation policy', content });
     const { identity, entity, source, passages } = await fixture('Vacation policy source text.');
     const result = await asCommitted(identity, (c) => submitExtractedProposal(c, identity, {

@@ -15,6 +15,7 @@ import {
 } from './services/relationships.js';
 import { createManualSource, getSourceHealth, listSources, requestSourceRefresh } from './services/sources.js';
 import { issueToken, listTokens, revokeToken } from './services/tokens.js';
+import { registerWebUi } from './web/routes.js';
 
 type Handler = (client: PoolClient, identity: Identity, request: FastifyRequest) => Promise<unknown>;
 
@@ -99,7 +100,8 @@ export function buildApp(databaseUrl: string): FastifyInstance {
   const pool: Pool = getPool(databaseUrl);
 
   app.addHook('preHandler', async (request) => {
-    if (request.url === '/health') return;
+    // The web UI authenticates itself with a session cookie and renders HTML.
+    if (request.url === '/health' || request.url === '/ui' || request.url.startsWith('/ui/')) return;
     const identity = await authenticate(pool, request.headers.authorization);
     (request as FastifyRequest & { identity: Identity }).identity = identity;
   });
@@ -328,6 +330,8 @@ export function buildApp(databaseUrl: string): FastifyInstance {
     const query = parse(z.object({ action: z.string().optional(), actorId: uuid.optional(), limit: z.coerce.number().int().optional() }), request.query);
     return { events: await listAudit(client, query) };
   });
+
+  registerWebUi(app, pool);
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof HttpError) {
