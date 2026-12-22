@@ -130,24 +130,67 @@ export interface Context {
  * same transaction-scoped context the API sets -- used to prove RLS behavior
  * that the API surface cannot express (tampered rows, denied updates).
  */
+async function applyContext(client: pg.Client, context: Context): Promise<void> {
+  await client.query(
+    `SELECT set_config('app.organization_id',$1,true),
+            set_config('app.actor_type',$2,true),
+            set_config('app.actor_id',$3,true),
+            set_config('app.workspace_id',$4,true),
+            set_config('app.request_id',$5,true)`,
+    [context.organizationId, context.actorType, context.actorId, context.workspaceId ?? '', randomUUID()],
+  );
+}
+
 export async function asRuntime<T>(context: Context, fn: (client: pg.Client) => Promise<T>): Promise<T> {
   const client = new pg.Client({ connectionString: env.DATABASE_URL });
   await client.connect();
   try {
     await client.query('BEGIN');
-    await client.query(
-      `SELECT set_config('app.organization_id',$1,true),
-              set_config('app.actor_type',$2,true),
-              set_config('app.actor_id',$3,true),
-              set_config('app.workspace_id',$4,true),
-              set_config('app.request_id',$5,true)`,
-      [context.organizationId, context.actorType, context.actorId, context.workspaceId ?? '', randomUUID()],
-    );
+    await applyContext(client, context);
     return await fn(client);
   } finally {
     await client.query('ROLLBACK').catch(() => {});
     await client.end();
   }
+}
+
+/** Like asRuntime but commits the transaction (for job/ingestion state machines). */
+export async function asCommitted<T>(context: Context, fn: (client: pg.Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client({ connectionString: env.DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query('BEGIN');
+    await applyContext(client, context);
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    await client.end();
+  }
+}
+
+export interface OpenActor {
+  client: pg.Client;
+  context: Context;
+  commit: () => Promise<void>;
+  rollback: () => Promise<void>;
+}
+
+/** Opens a transaction that stays open (for lock/skip-locked concurrency tests). */
+export async function openActor(context: Context): Promise<OpenActor> {
+  const client = new pg.Client({ connectionString: env.DATABASE_URL });
+  await client.connect();
+  await client.query('BEGIN');
+  await applyContext(client, context);
+  return {
+    client,
+    context,
+    commit: async () => { await client.query('COMMIT'); await client.end(); },
+    rollback: async () => { await client.query('ROLLBACK').catch(() => {}); await client.end(); },
+  };
 }
 
 /** Context for a token holder, looked up server-side (never from client input). */

@@ -55,6 +55,10 @@ export function fingerprint(input: unknown): string {
   return createHash('sha256').update(canonicalJson(input), 'utf8').digest('hex');
 }
 
+export function sha256Hex(value: string | Uint8Array): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
 export function tokenHash(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex');
 }

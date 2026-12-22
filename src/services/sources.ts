@@ -1,27 +1,32 @@
-import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { Identity } from '../db.js';
+import { ingestSourceRevision } from './ingestion.js';
 
+/**
+ * Manual source entry: a new source per upload (identity `manual:<uuid>`,
+ * 06 §2.1) plus its first immutable revision through the shared pipeline.
+ */
 export async function createManualSource(
   client: PoolClient,
   identity: Identity,
   input: { workspaceId: string; title: string; content: string; mimeType?: string },
 ): Promise<{ sourceId: string; sourceRevisionId: string; contentHash: string }> {
-  const contentHash = createHash('sha256').update(input.content, 'utf8').digest('hex');
   const source = await client.query(
-    `INSERT INTO sources(organization_id, workspace_id, kind, external_ref, title, default_authority, created_by_id)
-     VALUES ($1,$2,'MANUAL',$3,$4,'UNVERIFIED_MANUAL',$5) RETURNING source_id`,
-    [identity.organizationId, input.workspaceId, `manual:${contentHash.slice(0, 24)}`, input.title, identity.actorId],
+    `INSERT INTO sources(organization_id, workspace_id, kind, external_ref, title, default_authority,
+        created_by_type, created_by_id)
+     VALUES ($1,$2,'MANUAL',$3,$4,'UNVERIFIED_MANUAL',$5,$6) RETURNING source_id`,
+    [identity.organizationId, input.workspaceId, `manual:${randomUUID()}`, input.title,
+     identity.actorType, identity.actorId],
   );
   const sourceId = String(source.rows[0].source_id);
-  const revision = await client.query(
-    `INSERT INTO source_revisions(organization_id, source_id, revision_number, raw_content_hash,
-        raw_bytes, mime_type, byte_size, extracted_text_hash, status)
-     VALUES ($1,$2,1,$3,$4,$5,$6,$7,'CURRENT') RETURNING source_revision_id`,
-    [identity.organizationId, sourceId, contentHash, Buffer.from(input.content, 'utf8'),
-     input.mimeType ?? 'text/plain', Buffer.byteLength(input.content, 'utf8'), contentHash],
-  );
-  return { sourceId, sourceRevisionId: String(revision.rows[0].source_revision_id), contentHash };
+  const revision = await ingestSourceRevision(client, identity, {
+    sourceId,
+    rawBytes: Buffer.from(input.content, 'utf8'),
+    mimeType: input.mimeType ?? 'text/plain',
+    extractedText: input.content,
+  });
+  return { sourceId, sourceRevisionId: revision.sourceRevisionId, contentHash: revision.rawContentHash };
 }
 
 export async function listSources(client: PoolClient): Promise<unknown[]> {
