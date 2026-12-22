@@ -108,10 +108,18 @@ describe('ingestion: source revisions (Phase 2 S1)', () => {
     const b = await openActor(identity);
     const pa = ingestSourceRevision(a.client, identity, { sourceId, rawBytes: bytes, mimeType: 'text/plain' });
     const pb = ingestSourceRevision(b.client, identity, { sourceId, rawBytes: bytes, mimeType: 'text/plain' });
-    const ra = await pa;
-    await a.commit();
-    const rb = await pb;
-    await b.commit();
+
+    // The advisory lock decides who runs first; that holder must commit to let
+    // the other continue, so commit whichever resolves first.
+    const first = await Promise.race([
+      pa.then((r) => ({ who: 'a' as const, r })),
+      pb.then((r) => ({ who: 'b' as const, r })),
+    ]);
+    await (first.who === 'a' ? a : b).commit();
+    const second = first.who === 'a' ? await pb : await pa;
+    await (first.who === 'a' ? b : a).commit();
+    const ra = first.who === 'a' ? first.r : second;
+    const rb = first.who === 'a' ? second : first.r;
 
     expect([ra.duplicate, rb.duplicate].sort()).toEqual([false, true]);
     expect(ra.sourceRevisionId).toBe(rb.sourceRevisionId);

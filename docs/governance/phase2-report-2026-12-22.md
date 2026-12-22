@@ -2,11 +2,11 @@
 
 **Charter:** `phase2-implementation.md` (granted 2026-12-22).
 **Plan:** `roadmap/phase-02-ingestion-plan.md`.
-**Status: IN PROGRESS.** Slices S1-S3 implemented; S4-S11 remain.
+**Status: IN PROGRESS.** Slices S1-S6 implemented; S7-S11 remain.
 
 ## 1. Executed and passed
 
-`npx vitest run`: 19 files, 90 tests, all passing against real PostgreSQL 17.
+`npx vitest run`: 21 files, 103 tests, all passing against real PostgreSQL 17.
 `npm run typecheck`: clean.
 
 | Slice | What landed | Tests |
@@ -14,6 +14,9 @@
 | S1 Ingestion persistence | `src/services/ingestion.ts`: raw-byte hashing (`RAW-v1`), duplicate no-op with `ingest.duplicate` audit, revision numbering, supersession, per-source advisory lock for concurrent ingests, workspace scope via RLS | `ingestion.test.ts` (6) |
 | S2 Job catalog and worker | `src/services/jobs.ts` (idempotent enqueue, `FOR UPDATE SKIP LOCKED` claim, backoff, lease reaper, savepoint-isolated handler), `src/worker.ts` + `npm run worker` | `jobs.test.ts` (7) |
 | S3 Connector contract | `src/connectors/types.ts` (normative 06 §2), `errors.ts` (safe taxonomy), `manual.ts` (manual/text), conformance kit in `tests/support/`, shared text module `src/text.ts` | `connectors.test.ts` (5) |
+| S4 Parser port | `src/ingestion/parsers/`: magic-byte MIME verification, size/page limits before parsing, text adapter, sandboxed `pdftotext` adapter (separate process, timeout, bounded output), explicit `NO_TEXT_LAYER`/`ENCRYPTED` failures | `parsers.test.ts` (8) |
+| S5 Canonicalization and passages | `src/text.ts`: NFC/CRLF normalization, extracted-text hash, deterministic versioned passage segmentation, verbatim quote location | `connectors.test.ts`, `ingestion.test.ts` |
+| S6 Suspicious-content scan | `src/ingestion/scan.ts`: heuristic signals (instruction override, role impersonation, bidi/zero-width, hidden text, exfiltration links), severity, quarantine recommendation, log redaction; the worker records signals as revision metadata | `scan.test.ts` (5) |
 
 ## 2. Defects found and fixed
 
@@ -32,7 +35,6 @@
 
 ## 4. Remaining
 
-S4 parser port and sandboxed extraction, S5 passages (segmenter exists; wire into
-pipeline), S6 suspicious-content scan, S7 entity resolution stage, S8 candidate
-extraction adapter, S9 proposal transaction and validation, S10 website
+S7 entity resolution stage, S8 candidate extraction adapter, S9 proposal
+transaction and validation (also wires quarantine routing), S10 website
 connector, S11 acceptance corpus. The Phase 2 gate (06 §11) is not yet met.

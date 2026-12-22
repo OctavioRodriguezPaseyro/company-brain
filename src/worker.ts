@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { loadConfig } from './config.js';
 import { closePool, getPool, withActor, type Identity } from './db.js';
+import { scanContent, shouldQuarantine } from './ingestion/scan.js';
 import { ingestSourceRevision } from './services/ingestion.js';
 import { processNextJob, reapExpiredLeases, type JobHandlers } from './services/jobs.js';
 
@@ -24,12 +25,18 @@ handlers.set('ingest_source_revision', async (client, identity, job) => {
   if (typeof payload.sourceId !== 'string' || typeof payload.content !== 'string') {
     throw new Error('invalid job payload: sourceId and content are required');
   }
+  const extractedText = typeof payload.extractedText === 'string' ? payload.extractedText : undefined;
+  // Signals are metadata only; they never grant or remove access (06 §9).
+  const signals = extractedText ? scanContent(extractedText) : [];
   await ingestSourceRevision(client, identity, {
     sourceId: payload.sourceId,
     rawBytes: Buffer.from(payload.content, 'base64'),
     mimeType: typeof payload.mimeType === 'string' ? payload.mimeType : 'text/plain',
-    extractedText: typeof payload.extractedText === 'string' ? payload.extractedText : undefined,
+    extractedText,
     validAtSource: typeof payload.validAtSource === 'string' ? payload.validAtSource : null,
+    metadata: signals.length
+      ? { suspiciousSignals: signals, quarantineRecommended: shouldQuarantine(signals) }
+      : {},
   });
 });
 
