@@ -10,6 +10,9 @@ import { listAudit } from './services/audit.js';
 import { createEntity, listEntities } from './services/entities.js';
 import { createProposal, getKnowledge, listRevisions, modifyRevision, search } from './services/knowledge.js';
 import { approve, getReviewTask, listReviewTasks, quarantine, reject, release } from './services/reviews.js';
+import {
+  approveRelationship, listRelationships, proposeRelationship, rejectRelationship,
+} from './services/relationships.js';
 import { createManualSource, listSources } from './services/sources.js';
 import { issueToken, listTokens, revokeToken } from './services/tokens.js';
 
@@ -72,6 +75,16 @@ const modifySchema = z.object({
 });
 const csv = <T extends z.ZodTypeAny>(schema: T) =>
   z.preprocess((value) => (typeof value === 'string' ? value.split(',') : value), z.array(schema).optional());
+const RELATION_TYPES = ['DERIVED_FROM', 'SUPPORTED_BY', 'CONTRADICTS', 'SUPERSEDES', 'APPLIES_TO', 'DEPENDS_ON', 'RELATED_TO', 'REPLACES'] as const;
+const endpointKind = z.enum(['KNOWLEDGE', 'ENTITY']);
+const relationshipSchema = z.object({
+  fromKind: endpointKind,
+  fromId: uuid,
+  toKind: endpointKind,
+  toId: uuid,
+  relationType: z.enum(RELATION_TYPES),
+  rationale: z.string().max(2000).optional(),
+});
 const searchSchema = z.object({
   query: z.string().min(1).max(500),
   workspaceId: uuid.optional(),
@@ -269,6 +282,36 @@ export function buildApp(databaseUrl: string): FastifyInstance {
     const body = parse(z.object({ securityRationale: z.string().min(1).max(2000) }), request.body);
     return idempotent(client, identity, request, 'review.release', { id, body },
       () => release(client, identity, id, body.securityRationale));
+  });
+
+  guarded('post', '/v1/relationships', async (client, identity, request) => {
+    const body = parse(relationshipSchema, request.body);
+    const key = request.headers['idempotency-key'];
+    if (typeof key !== 'string' || !uuid.safeParse(key).success) fail('VALIDATION_ERROR', 'Idempotency-Key must be a UUID');
+    const result = await proposeRelationship(client, identity, body, key);
+    return { statusCode: result.status, ...result.value, replayed: result.replayed };
+  });
+
+  guarded('get', '/v1/relationships', async (client, _identity, request) => {
+    const query = parse(z.object({
+      fromKind: endpointKind.optional(),
+      fromId: uuid.optional(),
+      toKind: endpointKind.optional(),
+      toId: uuid.optional(),
+      relationTypes: csv(z.enum(RELATION_TYPES)),
+      status: z.enum(['PROPOSED', 'APPROVED', 'REJECTED']).optional(),
+    }), request.query);
+    return { relationships: await listRelationships(client, query) };
+  });
+
+  guarded('post', '/v1/relationships/:id/approve', async (client, identity, request) => {
+    const id = parse(z.object({ id: uuid }), request.params).id;
+    return approveRelationship(client, identity, id);
+  });
+
+  guarded('post', '/v1/relationships/:id/reject', async (client, identity, request) => {
+    const id = parse(z.object({ id: uuid }), request.params).id;
+    return rejectRelationship(client, identity, id);
   });
 
   guarded('get', '/v1/audit', async (client, _identity, request) => {

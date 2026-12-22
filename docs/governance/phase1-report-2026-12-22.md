@@ -30,17 +30,13 @@ Additional suites beyond the ACs: `token_management.test.ts` (charter item 4),
 
 ## 2. Charter scope: implemented vs remaining
 
-Implemented: items 1–6, 8–14 (see §1 for the API), including the full review
-decision set (`approve`, `reject`, `modify`, `quarantine`, `release`), token
-issuance, rotation (issue replacement, then revoke predecessor) and revocation
-(`POST/GET/DELETE /v1/tokens`; revocation is effective on the next request),
-and idempotency for both proposal and review operations (optional
-`Idempotency-Key`).
-
-Remaining:
-
-1. **Item 7 (relationships):** the `knowledge_relationships` table exists and is
-   protected, but no Phase 1 endpoint creates relationship records yet.
+Implemented: all charter items 1–14 (see §1 for the API), including the full
+review decision set (`approve`, `reject`, `modify`, `quarantine`, `release`),
+token issuance, rotation (issue replacement, then revoke predecessor) and
+revocation (`POST/GET/DELETE /v1/tokens`; revocation is effective on the next
+request), idempotency for both proposal and review operations (optional
+`Idempotency-Key`), and relationship proposal, listing, approval and rejection
+(`/v1/relationships`).
 
 No exclusion-list capability has been introduced. No production deployment was made.
 
@@ -81,6 +77,6 @@ Each fix is a forward migration or an application change; the frozen baseline wa
 
 ## 5. Evidence
 
-- `npx vitest run`: 15 files, 65 tests, 65 passed (2026-12-22).
+- `npx vitest run`: 16 files, 72 tests, 72 passed (2026-12-22).
 - `npm run typecheck`: clean.
 - `validation/scripts/run.sh`: ALL PHASE 0 GATES PASSED (2026-12-22).
