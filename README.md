@@ -6,6 +6,8 @@ Trustworthy company knowledge foundation, built in phases against a frozen desig
 |---|---|
 | `docs/design/` | Phase 0 design package (`00`–`15`), the canonical artifacts |
 | `docs/governance/` | Owner decisions, Phase 1 charter and status reports |
+| `docs/strategy/` | Problem statement and competitive landscape |
+| `docs/performance/` | Measured baseline and optimizations |
 | `validation/` | Phase 0.1 baseline validation suite and reports (immutable baseline) |
 | `migrations/` | `node-pg-migrate` migrations. `1700000000000_initial` is the canonical schema verbatim; later migrations are forward fixes |
 | `src/` | Phase 1 API (Fastify + PostgreSQL, no AI provider required) |
@@ -27,7 +29,16 @@ bash scripts/prepare-test-db.sh  # migrates, bootstraps, writes tests/.env.test
 npm run typecheck
 npm test                        # vitest: integration tests against real PostgreSQL
 npm run dev                     # starts the API (needs DATABASE_URL)
+npm run bench                   # latency benchmark on a seeded 5k-item corpus
 ```
+
+Or run the whole stack (API + PostgreSQL) in Docker:
+
+```sh
+docker compose up --build       # API on http://localhost:3000
+```
+
+The first start prints an owner API token in the API container logs.
 
 ## Contributing
 
