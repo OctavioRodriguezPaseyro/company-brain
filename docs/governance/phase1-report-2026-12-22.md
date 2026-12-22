@@ -7,9 +7,10 @@ specified, implemented, executed and passed, per charter §6.
 
 ## 1. Acceptance criteria
 
-Executed with `npx vitest run` (58 tests, all passing) against real PostgreSQL 17.
-Additional suites beyond the ACs: `token_management.test.ts` (charter item 4) and
-`security_reviews.test.ts` (charter item 10).
+Executed with `npx vitest run` (65 tests, all passing) against real PostgreSQL 17.
+Additional suites beyond the ACs: `token_management.test.ts` (charter item 4),
+`security_reviews.test.ts` and `modify_review.test.ts` (charter item 10), and
+`review_idempotency.test.ts` (charter item 12).
 
 | AC | Criterion | Implementation | Executed | Passed | Test |
 |---|---|---|---|---|---|
@@ -29,17 +30,17 @@ Additional suites beyond the ACs: `token_management.test.ts` (charter item 4) an
 
 ## 2. Charter scope: implemented vs remaining
 
-Implemented: items 1–9, 11, 13, 14 (see §1 for the API), plus from item 10
-`approve`, `reject`, `quarantine` and `release`, and from item 4 issuance,
-rotation (issue replacement, then revoke predecessor) and revocation
-(`POST/GET/DELETE /v1/tokens`; revocation is effective on the next request).
+Implemented: items 1–6, 8–14 (see §1 for the API), including the full review
+decision set (`approve`, `reject`, `modify`, `quarantine`, `release`), token
+issuance, rotation (issue replacement, then revoke predecessor) and revocation
+(`POST/GET/DELETE /v1/tokens`; revocation is effective on the next request),
+and idempotency for both proposal and review operations (optional
+`Idempotency-Key`).
 
 Remaining:
 
-1. **Item 10:** the `modify` review decision (creates a corrected revision and
-   cancels the old task; no approval carries over).
-2. **Item 12:** idempotency for review operations (proposal operations are idempotent;
-   a repeated decision currently returns `CONFLICT`).
+1. **Item 7 (relationships):** the `knowledge_relationships` table exists and is
+   protected, but no Phase 1 endpoint creates relationship records yet.
 
 No exclusion-list capability has been introduced. No production deployment was made.
 
@@ -59,6 +60,7 @@ Each fix is a forward migration or an application change; the frozen baseline wa
 | `P1-008` | Array query parameters (`types`, `statuses`) could never parse | Comma-separated preprocessing |
 | `P1-009` | `GET /v1/knowledge/{id}` selected non-existent item columns; conflict lookup used the wrong id kind | Corrected queries |
 | `P1-010` | Internal errors were returned with no server-side trace | Errors logged server-side only; clients still see `INTERNAL_ERROR` |
+| `P1-011` | Two INSERT policies compared a column to itself (unqualified column shadowed by the inner table), authorizing any readable row instead of the target row | Policies rewritten with qualified outer references (migration 004) |
 
 ## 4. Recorded deviations
 
@@ -78,6 +80,6 @@ Each fix is a forward migration or an application change; the frozen baseline wa
 
 ## 5. Evidence
 
-- `npx vitest run`: 13 files, 58 tests, 58 passed (2026-12-22).
+- `npx vitest run`: 15 files, 65 tests, 65 passed (2026-12-22).
 - `npm run typecheck`: clean.
 - `validation/scripts/run.sh`: ALL PHASE 0 GATES PASSED (2026-12-22).

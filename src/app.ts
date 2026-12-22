@@ -4,9 +4,11 @@ import { z } from 'zod';
 import { authenticate } from './auth.js';
 import { getPool, withActor, type Identity } from './db.js';
 import { HttpError, fail } from './errors.js';
+import { fingerprint } from './hash.js';
+import { withIdempotency } from './idempotency.js';
 import { listAudit } from './services/audit.js';
 import { createEntity, listEntities } from './services/entities.js';
-import { createProposal, getKnowledge, listRevisions, search } from './services/knowledge.js';
+import { createProposal, getKnowledge, listRevisions, modifyRevision, search } from './services/knowledge.js';
 import { approve, getReviewTask, listReviewTasks, quarantine, reject, release } from './services/reviews.js';
 import { createManualSource, listSources } from './services/sources.js';
 import { issueToken, listTokens, revokeToken } from './services/tokens.js';
@@ -24,6 +26,24 @@ function parse<T extends z.ZodTypeAny>(schema: T, value: unknown): z.infer<T> {
 }
 
 const uuid = z.string().uuid();
+const claimSchema = z.object({
+  subjectAlias: z.string().min(1),
+  predicate: z.string().regex(/^[a-z_]{2,60}$/),
+  objectKind: z.enum(['ENTITY', 'NUMBER', 'STRING', 'DATE', 'BOOLEAN', 'DATETIME']),
+  objectAlias: z.string().optional(),
+  objectLiteral: z.record(z.string(), z.unknown()).optional(),
+  polarity: z.enum(['ASSERT', 'DENY']).optional(),
+  assertionMode: z.enum(['FACTUAL', 'HYPOTHETICAL', 'NEGATED_REPORT']).optional(),
+  qualifiers: z.record(z.string(), z.unknown()).optional(),
+  validFrom: z.string().datetime().nullable().optional(),
+  validUntil: z.string().datetime().nullable().optional(),
+});
+const evidenceSchema = z.object({
+  sourceRevisionId: uuid,
+  locator: z.record(z.string(), z.unknown()),
+  quote: z.string().min(1),
+  extractionMethod: z.enum(['HUMAN', 'CONNECTOR', 'RULE', 'LLM']).optional(),
+});
 const proposalSchema = z.object({
   workspaceId: uuid,
   type: z.enum(['FACT', 'NOTE', 'PLAYBOOK', 'DECISION']),
@@ -33,26 +53,22 @@ const proposalSchema = z.object({
   language: z.string().min(2).max(10).optional(),
   validFrom: z.string().datetime().nullable().optional(),
   validUntil: z.string().datetime().nullable().optional(),
-  claims: z.array(z.object({
-    subjectAlias: z.string().min(1),
-    predicate: z.string().regex(/^[a-z_]{2,60}$/),
-    objectKind: z.enum(['ENTITY', 'NUMBER', 'STRING', 'DATE', 'BOOLEAN', 'DATETIME']),
-    objectAlias: z.string().optional(),
-    objectLiteral: z.record(z.string(), z.unknown()).optional(),
-    polarity: z.enum(['ASSERT', 'DENY']).optional(),
-    assertionMode: z.enum(['FACTUAL', 'HYPOTHETICAL', 'NEGATED_REPORT']).optional(),
-    qualifiers: z.record(z.string(), z.unknown()).optional(),
-    validFrom: z.string().datetime().nullable().optional(),
-    validUntil: z.string().datetime().nullable().optional(),
-  })).optional(),
-  evidence: z.array(z.object({
-    sourceRevisionId: uuid,
-    locator: z.record(z.string(), z.unknown()),
-    quote: z.string().min(1),
-    extractionMethod: z.enum(['HUMAN', 'CONNECTOR', 'RULE', 'LLM']).optional(),
-  })).optional(),
+  claims: z.array(claimSchema).optional(),
+  evidence: z.array(evidenceSchema).optional(),
   entityMentions: z.array(z.string()).optional(),
   extractionConfidence: z.number().min(0).max(1).optional(),
+});
+const modifySchema = z.object({
+  title: z.string().min(1).max(500).optional(),
+  content: z.string().min(1).max(100000).optional(),
+  structured: z.record(z.string(), z.unknown()).optional(),
+  language: z.string().min(2).max(10).optional(),
+  validFrom: z.string().datetime().nullable().optional(),
+  validUntil: z.string().datetime().nullable().optional(),
+  claims: z.array(claimSchema).optional(),
+  evidence: z.array(evidenceSchema).optional(),
+  entityMentions: z.array(z.string()).optional(),
+  comment: z.string().min(1).max(2000),
 });
 const csv = <T extends z.ZodTypeAny>(schema: T) =>
   z.preprocess((value) => (typeof value === 'string' ? value.split(',') : value), z.array(schema).optional());
@@ -82,6 +98,25 @@ export function buildApp(databaseUrl: string): FastifyInstance {
       return sendResult(reply, result);
     });
   };
+
+  /** Optional Idempotency-Key on review operations (charter item 12). */
+  async function idempotent<T>(
+    client: PoolClient,
+    identity: Identity,
+    request: FastifyRequest,
+    operation: string,
+    payload: unknown,
+    handler: () => Promise<T>,
+  ): Promise<T> {
+    const key = request.headers['idempotency-key'];
+    if (key === undefined) return handler();
+    if (typeof key !== 'string' || !uuid.safeParse(key).success) fail('VALIDATION_ERROR', 'Idempotency-Key must be a UUID');
+    const result = await withIdempotency(
+      client, identity, key, operation, fingerprint({ operation, payload }),
+      async () => ({ value: await handler(), status: 200 }),
+    );
+    return result.value;
+  }
 
   app.get('/health', async () => ({ status: 'ok', phase: 1 }));
 
@@ -201,13 +236,22 @@ export function buildApp(databaseUrl: string): FastifyInstance {
       expectedCurrentRevisionId: uuid.nullable(),
       comment: z.string().max(2000).optional(),
     }), request.body);
-    return approve(client, identity, id, body.expectedCurrentRevisionId, body.comment);
+    return idempotent(client, identity, request, 'review.approve', { id, body },
+      () => approve(client, identity, id, body.expectedCurrentRevisionId, body.comment));
   });
 
   guarded('post', '/v1/review-tasks/:id/reject', async (client, identity, request) => {
     const id = parse(z.object({ id: uuid }), request.params).id;
     const body = parse(z.object({ rationale: z.string().min(1).max(2000) }), request.body);
-    return reject(client, identity, id, body.rationale);
+    return idempotent(client, identity, request, 'review.reject', { id, body },
+      () => reject(client, identity, id, body.rationale));
+  });
+
+  guarded('post', '/v1/review-tasks/:id/modify', async (client, identity, request) => {
+    const id = parse(z.object({ id: uuid }), request.params).id;
+    const body = parse(modifySchema, request.body);
+    return idempotent(client, identity, request, 'review.modify', { id, body },
+      () => modifyRevision(client, identity, id, body));
   });
 
   guarded('post', '/v1/review-tasks/:id/quarantine', async (client, identity, request) => {
@@ -216,13 +260,15 @@ export function buildApp(databaseUrl: string): FastifyInstance {
       securityRationale: z.string().min(1).max(2000),
       signalId: uuid.optional(),
     }), request.body);
-    return quarantine(client, identity, id, body.securityRationale, body.signalId);
+    return idempotent(client, identity, request, 'review.quarantine', { id, body },
+      () => quarantine(client, identity, id, body.securityRationale, body.signalId));
   });
 
   guarded('post', '/v1/knowledge/:id/release', async (client, identity, request) => {
     const id = parse(z.object({ id: uuid }), request.params).id;
     const body = parse(z.object({ securityRationale: z.string().min(1).max(2000) }), request.body);
-    return release(client, identity, id, body.securityRationale);
+    return idempotent(client, identity, request, 'review.release', { id, body },
+      () => release(client, identity, id, body.securityRationale));
   });
 
   guarded('get', '/v1/audit', async (client, _identity, request) => {
