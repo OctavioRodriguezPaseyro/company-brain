@@ -5,6 +5,7 @@ import { fail } from '../errors.js';
 import { contentHash, fingerprint } from '../hash.js';
 import { withIdempotency } from '../idempotency.js';
 import type { ClaimInput, EvidenceInput, ProposalInput } from '../types.js';
+import { writeAuditEvent } from './audit.js';
 import { requireResolved } from './entities.js';
 
 const HASH_ALGORITHM = 'SHA-256';
@@ -222,11 +223,9 @@ export async function createProposal(
        VALUES ($1,'KNOWLEDGE_REVISION',$2,$3,$4,'CREATED',$5)`,
       [identity.organizationId, knowledgeId, revisionId, hash, input.workspaceId],
     );
-    await client.query(
-      `INSERT INTO audit_events(organization_id, actor_type, actor_id, action, target_type, target_id, after_hash, request_id)
-       VALUES ($1,$2,$3,'proposal.created','KNOWLEDGE',$4,$5,$6)`,
-      [identity.organizationId, identity.actorType, identity.actorId, knowledgeId, hash, identity.requestId],
-    );
+    await writeAuditEvent(client, identity, {
+      action: 'proposal.created', targetType: 'KNOWLEDGE', targetId: knowledgeId, afterHash: hash,
+    });
     return {
       value: { knowledgeId, revisionId, contentHash: hash, status: 'PENDING_REVIEW', reviewRequired: true },
       status: 202,
@@ -402,12 +401,10 @@ export async function modifyRevision(
       WHERE knowledge_id=$1 AND current_revision_id IS NULL`,
     [row.target_id],
   );
-  await client.query(
-    `INSERT INTO audit_events(organization_id, actor_type, actor_id, action, target_type, target_id,
-        before_hash, after_hash, request_id)
-     VALUES ($1,$2,$3,'revision.modified','KNOWLEDGE',$4,$5,$6,$7)`,
-    [row.organization_id, identity.actorType, identity.actorId, row.target_id, row.content_hash, hash, identity.requestId],
-  );
+  await writeAuditEvent(client, identity, {
+    action: 'revision.modified', targetType: 'KNOWLEDGE', targetId: String(row.target_id),
+    beforeHash: String(row.content_hash), afterHash: hash,
+  });
 
   return {
     knowledgeId: String(row.target_id),

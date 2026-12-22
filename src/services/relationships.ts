@@ -4,6 +4,7 @@ import type { Identity } from '../db.js';
 import { fail } from '../errors.js';
 import { fingerprint } from '../hash.js';
 import { withIdempotency } from '../idempotency.js';
+import { writeAuditEvent } from './audit.js';
 
 const KINDS = ['KNOWLEDGE', 'ENTITY'] as const;
 const RELATION_TYPES = ['DERIVED_FROM', 'SUPPORTED_BY', 'CONTRADICTS', 'SUPERSEDES', 'APPLIES_TO', 'DEPENDS_ON', 'RELATED_TO', 'REPLACES'] as const;
@@ -77,7 +78,9 @@ export async function proposeRelationship(
       [relationshipId, identity.organizationId, input.fromKind, input.fromId, input.toKind, input.toId,
        input.relationType, payloadHash, identity.actorType, identity.actorId],
     );
-    await audit(client, identity, 'relationship.proposed', relationshipId, payloadHash);
+    await writeAuditEvent(client, identity, {
+      action: 'relationship.proposed', targetType: 'RELATIONSHIP', targetId: relationshipId, afterHash: payloadHash,
+    });
     return { value: { relationshipId, status: 'PROPOSED', payloadHash }, status: 201 };
   });
 }
@@ -128,8 +131,10 @@ async function decide(
       WHERE relationship_id=$3`,
     [status, status === 'APPROVED' ? identity.actorId : null, relationshipId],
   );
-  await audit(client, identity, status === 'APPROVED' ? 'relationship.approved' : 'relationship.rejected',
-    relationshipId, String(row.rows[0].payload_hash));
+  await writeAuditEvent(client, identity, {
+    action: status === 'APPROVED' ? 'relationship.approved' : 'relationship.rejected',
+    targetType: 'RELATIONSHIP', targetId: relationshipId, afterHash: String(row.rows[0].payload_hash),
+  });
   return { relationshipId, status };
 }
 
@@ -141,10 +146,3 @@ export function rejectRelationship(client: PoolClient, identity: Identity, relat
   return decide(client, identity, relationshipId, 'review', 'REJECTED');
 }
 
-async function audit(client: PoolClient, identity: Identity, action: string, targetId: string, afterHash?: string): Promise<void> {
-  await client.query(
-    `INSERT INTO audit_events(organization_id, actor_type, actor_id, action, target_type, target_id, after_hash, request_id)
-     VALUES ($1,$2,$3,$4,'RELATIONSHIP',$5,$6,$7)`,
-    [identity.organizationId, identity.actorType, identity.actorId, action, targetId, afterHash ?? null, identity.requestId],
-  );
-}

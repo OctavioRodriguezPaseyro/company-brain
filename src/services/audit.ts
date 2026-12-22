@@ -1,4 +1,33 @@
 import type { PoolClient } from 'pg';
+import type { Identity } from '../db.js';
+
+export interface AuditEventInput {
+  action: string;
+  targetType: string;
+  targetId: string;
+  beforeHash?: string | null;
+  afterHash?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+/**
+ * Appends one hash-chained audit event for the current state change.
+ * The chain itself is computed by the database trigger.
+ */
+export async function writeAuditEvent(
+  client: PoolClient,
+  identity: Identity,
+  event: AuditEventInput,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO audit_events(organization_id, actor_type, actor_id, action, target_type,
+        target_id, before_hash, after_hash, metadata, request_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10)`,
+    [identity.organizationId, identity.actorType, identity.actorId, event.action, event.targetType,
+     event.targetId, event.beforeHash ?? null, event.afterHash ?? null,
+     JSON.stringify(event.metadata ?? {}), identity.requestId],
+  );
+}
 
 export async function listAudit(
   client: PoolClient,

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { Identity } from '../db.js';
 import { fail } from '../errors.js';
+import { writeAuditEvent } from './audit.js';
 
 async function permission(client: PoolClient, name: string, workspaceId: string): Promise<boolean> {
   const result = await client.query('SELECT has_permission($1,$2) AS allowed', [name, workspaceId]);
@@ -82,7 +83,7 @@ export async function approve(
 
   const self = await client.query('SELECT self_approval_allowed($1) AS allowed', [row.organization_id]);
   if (String(row.created_by_id) === identity.actorId && !Boolean(self.rows[0]?.allowed)) {
-    await audit(client, identity, 'approval.self_denied', String(row.target_id));
+    await writeAuditEvent(client, identity, { action: 'approval.self_denied', targetType: 'KNOWLEDGE', targetId: String(row.target_id) });
     fail('FORBIDDEN', 'self approval is not permitted');
   }
 
@@ -129,7 +130,9 @@ export async function approve(
     `UPDATE review_tasks SET status='DECIDED', review_id=$1, updated_at=now() WHERE review_task_id=$2`,
     [reviewId, taskId],
   );
-  await audit(client, identity, 'revision.approved', String(row.target_id), String(row.content_hash));
+  await writeAuditEvent(client, identity, {
+    action: 'revision.approved', targetType: 'KNOWLEDGE', targetId: String(row.target_id), afterHash: String(row.content_hash),
+  });
   return { knowledgeId: String(row.target_id), revisionId: String(row.revision_id), status: 'APPROVED', reviewId };
 }
 
@@ -162,7 +165,9 @@ export async function reject(client: PoolClient, identity: Identity, taskId: str
     [row.target_id],
   );
   await client.query(`UPDATE review_tasks SET status='DECIDED', review_id=$1 WHERE review_task_id=$2`, [reviewId, taskId]);
-  await audit(client, identity, 'revision.rejected', String(row.target_id), String(row.content_hash));
+  await writeAuditEvent(client, identity, {
+    action: 'revision.rejected', targetType: 'KNOWLEDGE', targetId: String(row.target_id), afterHash: String(row.content_hash),
+  });
   return { knowledgeId: String(row.target_id), status: 'REJECTED' };
 }
 
@@ -216,7 +221,9 @@ export async function quarantine(
   await client.query(`UPDATE knowledge_revisions SET status='QUARANTINED' WHERE revision_id=$1`, [row.revision_id]);
   await client.query(`UPDATE knowledge_items SET status='QUARANTINED' WHERE knowledge_id=$1`, [row.target_id]);
   await client.query(`UPDATE review_tasks SET status='DECIDED', review_id=$1 WHERE review_task_id=$2`, [reviewId, taskId]);
-  await audit(client, identity, 'revision.quarantined', String(row.target_id), String(row.content_hash));
+  await writeAuditEvent(client, identity, {
+    action: 'revision.quarantined', targetType: 'KNOWLEDGE', targetId: String(row.target_id), afterHash: String(row.content_hash),
+  });
   return { knowledgeId: String(row.target_id), revisionId: String(row.revision_id), status: 'QUARANTINED', reviewId };
 }
 
@@ -272,14 +279,9 @@ export async function release(
      VALUES ($1,'KNOWLEDGE_REVISION',$2,$3,$4,'CREATED',$5)`,
     [row.organization_id, knowledgeId, quarantineReview.revision_id, quarantineReview.content_hash, row.workspace_id],
   );
-  await audit(client, identity, 'revision.released', knowledgeId, String(quarantineReview.content_hash));
+  await writeAuditEvent(client, identity, {
+    action: 'revision.released', targetType: 'KNOWLEDGE', targetId: knowledgeId, afterHash: String(quarantineReview.content_hash),
+  });
   return { knowledgeId, revisionId: String(quarantineReview.revision_id), status: 'PENDING_REVIEW', reviewId };
 }
 
-async function audit(client: PoolClient, identity: Identity, action: string, targetId: string, afterHash?: string): Promise<void> {
-  await client.query(
-    `INSERT INTO audit_events(organization_id, actor_type, actor_id, action, target_type, target_id, after_hash, request_id)
-     VALUES ($1,$2,$3,$4,'KNOWLEDGE',$5,$6,$7)`,
-    [identity.organizationId, identity.actorType, identity.actorId, action, targetId, afterHash ?? null, identity.requestId],
-  );
-}
