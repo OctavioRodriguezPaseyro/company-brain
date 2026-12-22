@@ -17,7 +17,6 @@
 | Source revisions and hashing | `06 §4`, `02 §4`, `03 §6` | Hash-based revision detection, supersession, raw-byte preservation |
 | Pipeline stages and retries | `06 §3.1, §3.2` | Job kinds `web_fetch`, `document_extract`, `candidate_extract`, `validate_proposal`, `source_refresh` (`09 §3`) |
 | Candidate extraction and validation | `06 §5` | Structured JSON extraction, quote/locator verification, `PROPOSED` revisions |
-| Deduplication | `06 §7` | `pg_trgm` near-duplicate `conflicts` rows, no auto-merge |
 | Untrusted-input handling | `06 §9`, `05 §6` | Injection scan as metadata, quarantine route, negative tests |
 | Provenance | `06 §6`, `02 §8` | Evidence rows with source revision, locator, quote, pipeline/model metadata |
 
@@ -39,7 +38,6 @@ Out of scope is listed in §7.
 | Job queue is PostgreSQL `FOR UPDATE SKIP LOCKED`; no Redis/BullMQ | `ADR-011`, `09 §2` |
 | Jobs run as `SERVICE`, cannot approve, quarantine or release | `09 §7` |
 | OAuth is out of the MVP; credentials live behind a secret-manager handle | `ADR-010`, `05 §4.3`, `06 §2` |
-| TypeScript/Node on Fastify, `node-pg-migrate` | `ADR-016`, `ADR-017`, Phase 1 charter |
 
 ## 3. Open decisions Phase 2 must settle
 
@@ -68,7 +66,6 @@ Out of scope is listed in §7.
 - **MinerU** (OpenDataLab) is a high-accuracy PDF/Office parser with pipeline, VLM and hybrid backends; its release notes self-report OmniDocBench v1.5 = 86.2 for the 3.x pipeline backend and describe native DOCX/PPTX/XLSX support (https://github.com/opendatalab/MinerU). **Why it applies:** it is a candidate for the optional high-accuracy sidecar, especially for scanned/complex PDFs, but GPU/Python operations argue against making it the default.
 - **Unstructured** covers 25+ file types with `fast`, `hi_res` and `ocr_only` strategies; `fast` is rule-based and roughly 100× faster than image-to-text models, while `hi_res` is model-based and needed for tables/layout (https://docs.unstructured.io/open-source/concepts/partitioning-strategies). **Why it applies:** it shows the same quality/speed split we must expose as a parser strategy, and that text-only extraction is acceptable when the document has a text layer.
 - **LlamaParse** is a managed high-accuracy parser. Its docs state uploaded files and jobs are cached for 48 hours by default, that customer-managed keys are not supported on the managed service, and that self-hosting is an Enterprise BYOC Helm deployment where "self-hosting alone does not establish fully local processing" (https://developers.llamaindex.ai/llamaparse/general/data_retention/, https://developers.llamaindex.ai/llamaparse/general/enterprise-readiness/data-privacy-security/, https://developers.llamaindex.ai/llamaparse/self_hosting/). **Why it applies:** Company Brain's value proposition is provenance and privacy; sending raw company documents to a third party needs explicit owner consent and cannot be the default.
-- **PDF text-layer quality varies by engine.** A community benchmark over 41 libraries reports PDFium-based JS extraction at ~2,228 pages/s and pdf.js (`unpdf`) at ~1,335 pages/s with similar 85% text accuracy on its corpus, and pdf.js using far more memory (https://github.com/zakiego/pdf-bench). The methodology is community-run, not peer-reviewed, so treat the numbers as *unverified* directional evidence: benchmark on our own corpus before choosing a default.
 - **Benchmarks exist and should gate the parser choice:** OmniDocBench (CVPR 2025, 1,300+ annotated PDF pages across document types, scoring text, tables, formulas and reading order) is the most-cited open benchmark (https://github.com/opendatalab/OmniDocBench).
 
 ### 4.2 Connector frameworks and sync
@@ -84,7 +81,7 @@ Out of scope is listed in §7.
 
 | Option | Locators / structure | Offline | Ops cost | Quality evidence | Verdict |
 |---|---|---|---|---|---|
-| Pure-TS pdf.js / pdfium WASM | Page + char offsets; no layout model | Yes | Low | ~85% text accuracy in a community benchmark (`unverified`) | Default for text-layer PDFs |
+| Pure-TS pdf.js / pdfium WASM | Page + char offsets; no layout model | Yes | Low | ~85% text accuracy in a community benchmark (`unverified`, https://github.com/zakiego/pdf-bench) | Default for text-layer PDFs |
 | Apache Tika sidecar (Java) | Page + structured XHTML | Yes | Medium; own JVM and limits | Mature, but untrusted-input DoS and CVE history | Viable generic fallback |
 | Docling sidecar (Python) | Rich typed document, tables, reading order | Yes | High (models, Python) | Strong structure; slower; lower OCR scores in secondary benchmarks | Optional high-accuracy adapter |
 | MinerU sidecar (Python/GPU) | Rich markdown/JSON; formulas/tables | Yes | High (GPU) | Self-reported OmniDocBench 86.2 | Optional for complex scans |
@@ -97,7 +94,6 @@ Out of scope is listed in §7.
 | In-house thin framework on the `06 §2` contract + conformance kit | Exact match to the normative interface | S/M | **Chosen** |
 | Onyx-style base classes copied | Proven shapes (load/poll/checkpoint) | M | Use as design reference, not dependency (Python) |
 | Airbyte CDK / low-code connectors | Huge catalog, but YAML-driven and Python | L | Not for Phase 2; consider for Phase 6 business APIs |
-| Unified API vendor (Nango/merge-style) | OAuth and many SaaS sources | Recurring cost, data path through vendor | Not in Phase 2 |
 
 **Sync model options**
 
@@ -105,7 +101,6 @@ Out of scope is listed in §7.
 |---|---|---|---|---|
 | Full rescan + raw hash | Poor | Exact; no missed updates | High fetches | Website: hash every fetch, but only re-extract on change |
 | Cursor (`cursor`) | Good | Depends on API semantics; needs lookback | Low | Reserve for Phase 6 conversations/APIs |
-| `modifiedAt` + lookback | Good | Can miss if the source lies about timestamps | Low | Phase 6 only; document the lookback |
 | Webhook + poll reconciliation | Best | Needs signature verification, dedup, replay handling | Medium | Deferred (`P2-OQ-6`) |
 
 ## 5. Implementation slices (dependency order)
@@ -115,7 +110,7 @@ Size scale: **S** ≤ 1 week, **M** 1–2 weeks, **L** 2–4 weeks (one engineer
 ### S1 — Ingestion persistence and revision service (M)
 **Deliverable.** Repositories for `integrations`, `sources`, `source_revisions`; hash-based revision detection per `06 §4.2`; supersession of the previous `CURRENT`; audit events `ingest.duplicate`/`source.revision_created`; no connector code.
 **Acceptance criteria.**
-- [ ] Re-importing identical bytes creates no revision and emits `ingest.duplicate` (`T-084`).
+- [ ] Re-importing identical bytes creates no revision and emits `ingest.duplicate` (`INT-020`).
 - [ ] New bytes create `revision_number = max+1`, mark the previous revision `SUPERSEDED`, and never update old rows (`INT-004`).
 - [ ] The unique `(source_id, raw_content_hash, normalization_version)` constraint is exercised by a concurrent-insert test.
 - [ ] Cross-workspace reads return no rows under RLS (`03 §13`).
@@ -160,7 +155,7 @@ Size scale: **S** ≤ 1 week, **M** 1–2 weeks, **L** 2–4 weeks (one engineer
 ### S7 — Entity resolution stage (M)
 **Deliverable.** Implementation of `02 §5.5` alias resolution against `entity_aliases`, recording `entity_resolution_candidates` and `unresolved_aliases`; workspace-scoped disambiguation; no fuzzy auto-selection.
 **Acceptance criteria.**
-- [ ] An alias with two entity matches becomes `AMBIGUOUS` and cannot be a claim subject (`T-019`, `INT-014`).
+- [ ] An alias with two entity matches becomes `AMBIGUOUS` and cannot be a claim subject (`T-019`, `02 §5.6`).
 - [ ] An unresolved alias blocks proposal creation (`02 §16`).
 - [ ] Resolution is deterministic for the same inputs and workspace.
 
@@ -207,7 +202,6 @@ Size scale: **S** ≤ 1 week, **M** 1–2 weeks, **L** 2–4 weeks (one engineer
 | Source ACLs are assumed equal to workspace scope | Permissions | Phase 2 connectors are workspace-scoped only; record source scope; reserve per-document ACL sync for Phase 6; never claim ACL parity | `P2-OQ-8`, Onyx permission-sync evidence |
 | Credentials leak via errors, logs or job payloads | Security | `credential_ref` only, redaction tests, no secrets in audit | `RSK-015`, `05 §4.3` |
 | Extraction invents or mangles quotes | Provenance | Verbatim quote hash check against the stored revision; locator required; reviewer sees the source | `RSK-003`, `02 §8` |
-| Cursor-based sync misses updates | Correctness | Hash-first for Phase 2; lookback window documented for any `modifiedAt` source | Airbyte/Onyx evidence |
 | Website changes break the crawler | Operations | Failed revisions, source health, no silent overwrite, allowlist | `RSK-011` |
 | Model cost or timeout runaway | Operations | Per-job `maxTokens`/`maxCostUsd`/`timeoutMs`, budget reservation, circuit breaker, kill switch | `09 §6`, `OQ-012` |
 | Weak alias coverage corrupts resolution | Knowledge | Record unresolved aliases, curator workflow, never guess, ambiguity blocks claims | `RSK-002`, `02 §5.5` |

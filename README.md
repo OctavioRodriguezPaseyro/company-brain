@@ -6,6 +6,7 @@ Trustworthy company knowledge foundation, built in phases against a frozen desig
 |---|---|
 | `docs/design/` | Phase 0 design package (`00`–`15`), the canonical artifacts |
 | `docs/governance/` | Owner decisions, Phase 1 charter and status reports |
+| `docs/governance/roadmap/` | Evidence-based implementation plans for Phases 2-10 |
 | `docs/strategy/` | Problem statement and competitive landscape |
 | `docs/performance/` | Measured baseline and optimizations |
 | `validation/` | Phase 0.1 baseline validation suite and reports (immutable baseline) |
