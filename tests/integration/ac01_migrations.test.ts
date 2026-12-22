@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+import { admin } from './helpers.js';
+
+describe('AC-1 migrations apply cleanly to a fresh PostgreSQL database', () => {
+  it('records every migration in order', async () => {
+    const rows = await admin.query('SELECT name FROM company_brain_migrations ORDER BY id');
+    expect(rows.rows.map((r) => r.name)).toEqual([
+      '1700000000000_initial',
+      '1700000000001_api_tokens',
+      '1700000000002_runtime_write_paths',
+    ]);
+  });
+
+  it('contains the canonical core tables', async () => {
+    const rows = await admin.query(`SELECT tablename FROM pg_tables WHERE schemaname='public'`);
+    const names = rows.rows.map((r) => r.tablename);
+    for (const table of [
+      'organizations', 'users', 'workspaces', 'workspace_members', 'sources', 'source_revisions',
+      'entities', 'entity_aliases', 'knowledge_items', 'knowledge_revisions', 'knowledge_claims',
+      'knowledge_evidence', 'knowledge_entity_links', 'reviews', 'review_tasks', 'conflicts',
+      'idempotency_keys', 'audit_events', 'api_tokens',
+    ]) {
+      expect(names).toContain(table);
+    }
+  });
+
+  it('enables and forces RLS on every tenant table', async () => {
+    const rows = await admin.query(
+      `SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname='public' AND c.relkind='r' AND c.relname <> 'company_brain_migrations'`,
+    );
+    const failures = rows.rows.filter((r) => !r.relrowsecurity || !r.relforcerowsecurity);
+    expect(failures).toEqual([]);
+  });
+});
