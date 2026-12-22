@@ -61,6 +61,7 @@ Each fix is a forward migration or an application change; the frozen baseline wa
 | `P1-009` | `GET /v1/knowledge/{id}` selected non-existent item columns; conflict lookup used the wrong id kind | Corrected queries |
 | `P1-010` | Internal errors were returned with no server-side trace | Errors logged server-side only; clients still see `INTERNAL_ERROR` |
 | `P1-011` | Two INSERT policies compared a column to itself (unqualified column shadowed by the inner table), authorizing any readable row instead of the target row | Policies rewritten with qualified outer references (migration 004) |
+| `P1-012` | Test-database setup only worked on a cluster where the Phase 0 validation had already created `app_runtime` and its grants | `scripts/prepare-test-db.sh` provisions the runtime role itself; verified against a fresh PostgreSQL 17 container (65/65 tests) |
 
 ## 4. Recorded deviations
 

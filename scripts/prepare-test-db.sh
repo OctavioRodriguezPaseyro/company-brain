@@ -1,26 +1,37 @@
 #!/usr/bin/env bash
 # Disposable Phase 1 integration database. Not production.
+# Requires Docker: a PostgreSQL container named $CB_TEST_CONTAINER (default
+# cb-phase1) publishing $CB_TEST_PORT (default 55433).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CONTAINER=cb-phase1
+CONTAINER="${CB_TEST_CONTAINER:-cb-phase1}"
+PORT="${CB_TEST_PORT:-55433}"
 DB=company_brain_test
-PORT=55433
 ORG=11111111-2222-4222-8222-333333333333
 OTHER_ORG=22222222-3333-4333-8333-444444444444
+ADMIN_URL="postgres://postgres:phase0@127.0.0.1:${PORT}/${DB}"
 
 docker exec "$CONTAINER" dropdb -U postgres --if-exists "$DB" >/dev/null
 docker exec "$CONTAINER" createdb -U postgres "$DB"
 
-export MIGRATION_DATABASE_URL="postgres://postgres:phase0@127.0.0.1:${PORT}/${DB}"
-export DATABASE_URL="$MIGRATION_DATABASE_URL"
+q() { docker exec "$CONTAINER" psql -U postgres -d "$DB" -v ON_ERROR_STOP=1 -Atq -c "$1"; }
+
+export MIGRATION_DATABASE_URL="$ADMIN_URL"
+export DATABASE_URL="$ADMIN_URL"
 (cd "$ROOT" && npm run migrate:up >/dev/null)
 
-export COMPANY_BRAIN_ORG_ID="$ORG"
-export DATABASE_URL="postgres://postgres:phase0@127.0.0.1:${PORT}/${DB}"
-OWNER_TOKEN=$(cd "$ROOT" && npm run bootstrap 2>/dev/null | awk -F= '/^TOKEN=/{print $2}')
+# Least-privilege runtime role and grants for this disposable database.
+# Production role provisioning is infrastructure work (docs/design/03 §1).
+if [[ "$(q "SELECT 1 FROM pg_roles WHERE rolname='app_runtime'")" != "1" ]]; then
+  q "CREATE ROLE app_runtime NOLOGIN;"
+fi
+q "GRANT USAGE ON SCHEMA public TO app_runtime;
+   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_runtime;
+   GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO app_runtime;
+   GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO app_runtime;"
 
-psql_url="postgres://postgres:phase0@127.0.0.1:${PORT}/${DB}"
-q() { docker exec "$CONTAINER" psql -U postgres -d "$DB" -Atq -c "$1"; }
+export COMPANY_BRAIN_ORG_ID="$ORG"
+OWNER_TOKEN=$(cd "$ROOT" && npm run bootstrap 2>/dev/null | awk -F= '/^TOKEN=/{print $2}')
 
 GLOBAL_WS="aaaaaaaa-1111-4111-8111-111111111111"
 PROJECT_WS="aaaaaaaa-2222-4222-8222-222222222222"
@@ -71,7 +82,7 @@ q "INSERT INTO workspace_members(organization_id,workspace_id,user_id,role)
 cat > "$ROOT/tests/.env.test" <<EOF
 # Test-only. The API itself runs as app_login (DATABASE_URL) and never sees ADMIN_DATABASE_URL.
 DATABASE_URL=postgres://app_login:phase0@127.0.0.1:${PORT}/${DB}
-ADMIN_DATABASE_URL=postgres://postgres:phase0@127.0.0.1:${PORT}/${DB}
+ADMIN_DATABASE_URL=${ADMIN_URL}
 ORG_ID=${ORG}
 OTHER_ORG=${OTHER_ORG}
 GLOBAL_WS=${GLOBAL_WS}
