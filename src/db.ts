@@ -55,6 +55,19 @@ export async function withActor<T>(pool: Pool, identity: Identity, fn: (client: 
   }
 }
 
+/**
+ * Request-scoped ACL cache (migration 006): computing the readable workspace
+ * set once is worth its fixed cost only before queries that scan many rows.
+ */
+export async function primeAclCache(client: PoolClient | Pool): Promise<void> {
+  await client.query(
+    `SELECT set_config('app.readable_workspaces', coalesce((
+       SELECT string_agg(w.workspace_id::text, ',') FROM workspaces w
+        WHERE can_read_workspace(w.workspace_id)
+     ), ''), true)`,
+  );
+}
+
 export function hasScope(identity: Identity, scope: string): boolean {
   return identity.scopes.includes(scope) || identity.scopes.includes('*');
 }

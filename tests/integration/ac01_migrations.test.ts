@@ -10,6 +10,9 @@ describe('AC-1 migrations apply cleanly to a fresh PostgreSQL database', () => {
       '1700000000002_runtime_write_paths',
       '1700000000003_security_reviews',
       '1700000000004_modify_review',
+      '1700000000005_search_index',
+      '1700000000006_acl_cache',
+      '1700000000007_inline_revision_policy',
     ]);
   });
 

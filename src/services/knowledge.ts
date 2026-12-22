@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import type { Identity } from '../db.js';
+import { primeAclCache, type Identity } from '../db.js';
 import { fail } from '../errors.js';
 import { contentHash, fingerprint } from '../hash.js';
 import { withIdempotency } from '../idempotency.js';
@@ -491,28 +491,35 @@ export interface SearchInput {
 }
 
 export async function search(client: PoolClient, identity: Identity, input: SearchInput): Promise<unknown> {
+  await primeAclCache(client);
   const org = await client.query('SELECT current_org_id() AS org');
   const orgId = String(org.rows[0].org);
   const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
   const asOf = input.asOfValid ?? new Date().toISOString();
   const lang = 'english';
+  // The full-text candidate set is materialized first so the GIN index drives
+  // the scan; ACL predicates (RLS) then run on candidates only, not on every item.
   const result = await client.query(
-    `SELECT k.knowledge_id, k.type, k.status, k.authority, k.workspace_id,
+    `WITH fts AS MATERIALIZED (
+       SELECT r.revision_id, r.recorded_at,
+              ts_rank_cd(r.doc_tsv, plainto_tsquery($1::regconfig, $2)) AS relevance
+         FROM knowledge_revisions r
+        WHERE r.doc_tsv @@ plainto_tsquery($1::regconfig, $2)
+          AND (r.valid_from IS NULL OR r.valid_from <= $7::timestamptz)
+          AND (r.valid_until IS NULL OR r.valid_until > $7::timestamptz)
+     )
+     SELECT k.knowledge_id, k.type, k.status, k.authority, k.workspace_id,
             r.revision_id, r.title, r.content, r.content_hash, r.language,
             r.verification_state, r.last_verified_at, r.valid_from, r.valid_until,
-            ts_rank_cd(to_tsvector(language_to_regconfig(r.language), r.title || ' ' || r.content),
-                       plainto_tsquery($1::regconfig, $2)) AS relevance
-       FROM knowledge_items k
-       JOIN knowledge_revisions r ON r.revision_id=k.current_revision_id
+            fts.relevance
+       FROM fts
+       JOIN knowledge_items k ON k.current_revision_id = fts.revision_id
+       JOIN knowledge_revisions r ON r.revision_id = fts.revision_id
       WHERE k.organization_id=$3
         AND k.status::text = ANY($4::text[])
         AND ($5::uuid IS NULL OR k.workspace_id=$5::uuid)
         AND ($6::text[] IS NULL OR k.type::text = ANY($6::text[]))
-        AND to_tsvector(language_to_regconfig(r.language), r.title || ' ' || r.content)
-            @@ plainto_tsquery($1::regconfig, $2)
-        AND (r.valid_from IS NULL OR r.valid_from <= $7::timestamptz)
-        AND (r.valid_until IS NULL OR r.valid_until > $7::timestamptz)
-      ORDER BY relevance DESC, r.recorded_at DESC
+      ORDER BY fts.relevance DESC, fts.recorded_at DESC
       LIMIT $8`,
     [lang, input.query, orgId, input.statuses ?? ['APPROVED', 'STALE'], input.workspaceId ?? null,
      input.types ?? null, asOf, limit],
