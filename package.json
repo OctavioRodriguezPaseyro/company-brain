@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Company Brain — Phase 1 trustworthy knowledge foundation",
+  "description": "Company Brain — trustworthy knowledge foundation (Phase 1)",
+  "license": "AGPL-3.0-or-later",
   "engines": { "node": ">=22.5.0" },
   "scripts": {
     "build": "tsc -p tsconfig.json",

@@ -16,8 +16,8 @@ This package specifies a company-wide knowledge infrastructure completely enough
 
 Inspected before design:
 
-- Working directory: `/home/octavio/projects/vouch` — an established TypeScript repository (`vouch-gate` v0.13.0) implementing proof-carrying pull requests for agent-written code. It has its own schemas, ADRs, RFCs, governance documents, release process and test suite. It is a **separate product** and was left unmodified.
-- `/home/octavio/projects/company-brain` did not exist. It was created as a documentation-only directory for this design package.
+- Working directory: a separate, established TypeScript repository (private to the owner) implementing proof-carrying pull requests for agent-written code. It has its own schemas, ADRs, RFCs, governance documents, release process and test suite. It is a **separate product** and was left unmodified.
+- The Company Brain repository did not exist. It was created as a documentation-only directory for this design package.
 - Available tooling observed in the inspected repository: Node.js 22+, TypeScript, Vitest, Prettier, AJV, YAML, JSON Schema under `schema/`. These are conventions of the *other* repository; they are evidence of the owner's toolchain preference, not inherited infrastructure.
 - No Company Brain code, database, schema, deployment configuration or infrastructure exists.
 

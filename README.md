@@ -20,9 +20,23 @@ Local development only; no production deployment is authorized.
 
 ```sh
 npm install
-docker start cb-phase1          # local PostgreSQL 17 on port 55433
+# disposable local PostgreSQL 17 on port 55433 (or: docker start cb-phase1)
+docker run -d --name cb-phase1 -e POSTGRES_PASSWORD=phase0 -e POSTGRES_DB=company_brain \
+  -p 55433:5432 postgres:17-alpine
 bash scripts/prepare-test-db.sh  # migrates, bootstraps, writes tests/.env.test
 npm run typecheck
 npm test                        # vitest: integration tests against real PostgreSQL
 npm run dev                     # starts the API (needs DATABASE_URL)
 ```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). The design package and the Phase 0.1 baseline are frozen; changes go through forward migrations with tests.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for reporting vulnerabilities privately.
+
+## License
+
+[AGPL-3.0-or-later](LICENSE). Commercial licensing exceptions can be arranged with the copyright holder.

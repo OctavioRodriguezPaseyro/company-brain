@@ -1,6 +1,6 @@
 # Phase 1 implementation charter
 
-**Authorization:** Granted by Octavio on 2026-12-09. This is the only authorization in force.
+**Authorization:** Granted by the project owner on 2026-12-09. This is the only authorization in force.
 **Baseline:** Phase 0.1 validation commit `bb2e25c32ee659accbc530572480a6f7c074cc80`; report `validation/reports/phase0.1-report.md`.
 **Phase:** 1 — Trustworthy knowledge foundation.
 
