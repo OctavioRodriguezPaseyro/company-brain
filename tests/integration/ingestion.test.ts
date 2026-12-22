@@ -4,8 +4,8 @@ import type { Identity } from '../../src/db.js';
 import { ingestSourceRevision } from '../../src/services/ingestion.js';
 import { normalizeText } from '../../src/text.js';
 import {
-  GLOBAL_WS, MEMBER_TOKEN, ORG_ID, OWNER_TOKEN, PERSONAL_WS,
-  admin, asCommitted, contextFor, openActor,
+  GLOBAL_WS, MEMBER_TOKEN, ORG_ID, OWNER_TOKEN, PERSONAL_WS, REVIEWER_TOKEN,
+  admin, api, asCommitted, contextFor, createEntity, createSource, findTaskFor, openActor, unique,
 } from './helpers.js';
 
 async function ownerIdentity(): Promise<Identity> {
@@ -97,6 +97,31 @@ describe('ingestion: source revisions (Phase 2 S1)', () => {
     await expect(asCommitted(identity, (c) => ingestSourceRevision(c, identity, {
       sourceId, rawBytes: Buffer.from('nope'), mimeType: 'text/plain',
     }))).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('marks evidence REQUIRES_VERIFICATION on source change without falsifying knowledge', async () => {
+    const source = await createSource(OWNER_TOKEN, GLOBAL_WS);
+    const entity = await createEntity(OWNER_TOKEN, GLOBAL_WS);
+    const proposal = await api('POST', '/v1/knowledge/proposals', OWNER_TOKEN, {
+      workspaceId: GLOBAL_WS, type: 'NOTE', title: unique('Evidence'), content: 'x',
+      entityMentions: [entity.alias],
+      evidence: [{ sourceRevisionId: source.sourceRevisionId, locator: { kind: 'text' }, quote: 'q' }],
+    }, { 'idempotency-key': randomUUID() });
+    expect(proposal.status).toBe(202);
+    const task = await findTaskFor(proposal.body.knowledgeId);
+    expect((await api('POST', `/v1/review-tasks/${task.review_task_id}/approve`, REVIEWER_TOKEN, {
+      expectedCurrentRevisionId: null,
+    })).status).toBe(200);
+
+    const identity = await ownerIdentity();
+    await asCommitted(identity, (c) => ingestSourceRevision(c, identity, {
+      sourceId: source.sourceId, rawBytes: Buffer.from(`changed ${randomUUID()}`), mimeType: 'text/plain',
+    }));
+
+    const evidence = await admin.query('SELECT status FROM knowledge_evidence WHERE source_revision_id=$1', [source.sourceRevisionId]);
+    expect(evidence.rows[0].status).toBe('REQUIRES_VERIFICATION');
+    const item = await admin.query('SELECT status FROM knowledge_items WHERE knowledge_id=$1', [proposal.body.knowledgeId]);
+    expect(item.rows[0].status).toBe('APPROVED');
   });
 
   it('serializes concurrent ingests of the same bytes into one revision', async () => {

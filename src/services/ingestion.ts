@@ -76,8 +76,9 @@ export async function ingestSourceRevision(
   const revisionNumber = Number(next.rows[0].n);
 
   // A source has at most one CURRENT revision; older ones stay immutable.
-  await client.query(
-    `UPDATE source_revisions SET status='SUPERSEDED' WHERE source_id=$1 AND status='CURRENT'`,
+  const previous = await client.query(
+    `UPDATE source_revisions SET status='SUPERSEDED'
+      WHERE source_id=$1 AND status='CURRENT' RETURNING source_revision_id`,
     [input.sourceId],
   );
 
@@ -109,6 +110,21 @@ export async function ingestSourceRevision(
       };
     }
     throw error;
+  }
+
+  // Source changed is not falsity: evidence needs reverification, knowledge stays (06 §8).
+  if (previous.rows.length > 0) {
+    const invalidated = await client.query(
+      `UPDATE knowledge_evidence SET status='REQUIRES_VERIFICATION'
+        WHERE source_revision_id = ANY($1::uuid[]) AND status='ACTIVE' RETURNING evidence_id`,
+      [previous.rows.map((row) => row.source_revision_id)],
+    );
+    if ((invalidated.rowCount ?? 0) > 0) {
+      await writeAuditEvent(client, identity, {
+        action: 'evidence.requires_verification', targetType: 'SOURCE', targetId: input.sourceId,
+        afterHash: rawContentHash, metadata: { evidenceCount: invalidated.rowCount },
+      });
+    }
   }
 
   await writeAuditEvent(client, identity, {

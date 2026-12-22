@@ -2,6 +2,8 @@
 # Runs TypeScript directly with tsx so the same scripts used in development
 # also run in the container.
 FROM node:22-alpine
+# poppler-utils provides pdftotext for the sandboxed PDF text-layer parser.
+RUN apk add --no-cache poppler-utils
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./

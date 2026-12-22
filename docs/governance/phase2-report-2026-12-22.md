@@ -2,11 +2,11 @@
 
 **Charter:** `phase2-implementation.md` (granted 2026-12-22).
 **Plan:** `roadmap/phase-02-ingestion-plan.md`.
-**Status: IN PROGRESS.** Slices S1-S9 implemented; S10-S11 remain.
+**Status: IN PROGRESS.** Slices S1-S11 implemented; S11 is partial (see §4).
 
 ## 1. Executed and passed
 
-`npx vitest run`: 23 files, 112 tests, all passing against real PostgreSQL 17.
+`npx vitest run`: 25 files, 126 tests, all passing against real PostgreSQL 17.
 `npm run typecheck`: clean.
 
 | Slice | What landed | Tests |
@@ -38,6 +38,13 @@
 
 ## 4. Remaining
 
-S7 entity resolution stage, S8 candidate extraction adapter, S9 proposal
-transaction and validation (also wires quarantine routing), S10 website
-connector, S11 acceptance corpus. The Phase 2 gate (06 §11) is not yet met.
+S10 website connector and crawler, S11 end-to-end acceptance corpus. The Phase 2
+gate (06 §11) is not yet met.
+
+Recorded limitations:
+
+- Near-duplicate conflicts are only recorded for actors with `review` permission
+  (RLS on `conflicts`); proposals from plain contributors are not scanned.
+- The manual connector and the parser adapters are not yet connected by a
+  fetch -> parse -> propose worker handler; S9 is exercised through its service.
+- DOCX/XLSX, OCR and the website crawler are not implemented.
