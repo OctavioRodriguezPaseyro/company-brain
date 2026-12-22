@@ -1,0 +1,64 @@
+import { randomBytes } from 'node:crypto';
+import pg from 'pg';
+import { loadConfig } from '../src/config.js';
+import { tokenHash } from '../src/hash.js';
+
+const config = loadConfig();
+const email = process.env.BOOTSTRAP_EMAIL ?? 'owner@company.test';
+const displayName = process.env.BOOTSTRAP_NAME ?? 'Organization Owner';
+const password = process.env.APP_DB_PASSWORD ?? 'phase0';
+const client = new pg.Client({ connectionString: config.migrationDatabaseUrl });
+
+await client.connect();
+try {
+  await client.query('BEGIN');
+
+  await client.query(
+    `INSERT INTO organizations(organization_id, slug, name)
+     VALUES ($1,$2,$3) ON CONFLICT (organization_id) DO NOTHING`,
+    [config.organizationId, config.organizationSlug, config.organizationName],
+  );
+
+  // Least-privilege login role for the application; migrations use a separate role.
+  const role = await client.query(`SELECT 1 FROM pg_roles WHERE rolname='app_login'`);
+  if (role.rowCount === 0) {
+    await client.query(`CREATE ROLE app_login LOGIN PASSWORD ${client.escapeLiteral(password)}`);
+  } else {
+    await client.query(`ALTER ROLE app_login PASSWORD ${client.escapeLiteral(password)}`);
+  }
+  await client.query('GRANT app_runtime TO app_login');
+  await client.query('GRANT USAGE ON SCHEMA public TO app_login');
+
+  const user = await client.query(
+    `INSERT INTO users(organization_id, email, display_name)
+     VALUES ($1, lower($2), $3)
+     ON CONFLICT (organization_id, lower(email))
+     DO UPDATE SET display_name=EXCLUDED.display_name RETURNING user_id`,
+    [config.organizationId, email, displayName],
+  );
+  const userId = String(user.rows[0].user_id);
+  await client.query(
+    `INSERT INTO organization_members(organization_id, user_id, role)
+     VALUES ($1,$2,'OWNER') ON CONFLICT (organization_id, user_id)
+     DO UPDATE SET role='OWNER', revoked_at=NULL`,
+    [config.organizationId, userId],
+  );
+
+  const token = `cbk_${randomBytes(32).toString('base64url')}`;
+  await client.query(
+    `INSERT INTO api_tokens(organization_id, actor_type, actor_id, token_prefix, token_hash, scopes, expires_at)
+     VALUES ($1,'USER',$2,$3,$4,$5::jsonb,now() + make_interval(days => $6))`,
+    [config.organizationId, userId, token.slice(0, 12), tokenHash(token), JSON.stringify(['*']), config.tokenTtlDays],
+  );
+
+  await client.query('COMMIT');
+  console.log(`organization=${config.organizationId}`);
+  console.log(`user_id=${userId}`);
+  console.log(`TOKEN=${token}`);
+  console.log('Store the token securely; it is shown once.');
+} catch (error) {
+  await client.query('ROLLBACK');
+  throw error;
+} finally {
+  await client.end();
+}
