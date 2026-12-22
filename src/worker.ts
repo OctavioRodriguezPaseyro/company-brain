@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { loadConfig } from './config.js';
 import { closePool, getPool, withActor, type Identity } from './db.js';
+import { processSource } from './ingestion/pipeline.js';
 import { scanContent, shouldQuarantine } from './ingestion/scan.js';
 import { ingestSourceRevision } from './services/ingestion.js';
 import { processNextJob, reapExpiredLeases, type JobHandlers } from './services/jobs.js';
@@ -38,6 +39,10 @@ handlers.set('ingest_source_revision', async (client, identity, job) => {
       ? { suspiciousSignals: signals, quarantineRecommended: shouldQuarantine(signals) }
       : {},
   });
+});
+
+handlers.set('process_source', async (client, identity, job) => {
+  await processSource(client, identity, job.payload as unknown as Parameters<typeof processSource>[2]);
 });
 
 const identity = (): Identity => ({

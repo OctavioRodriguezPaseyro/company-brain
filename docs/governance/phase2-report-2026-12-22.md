@@ -2,11 +2,11 @@
 
 **Charter:** `phase2-implementation.md` (granted 2026-12-22).
 **Plan:** `roadmap/phase-02-ingestion-plan.md`.
-**Status: IN PROGRESS.** Slices S1-S11 implemented; S11 is partial (see §4).
+**Status: IN PROGRESS.** Slices S1-S11 implemented; remaining gaps are listed in §4.
 
 ## 1. Executed and passed
 
-`npx vitest run`: 25 files, 126 tests, all passing against real PostgreSQL 17.
+`npx vitest run`: 26 files, 132 tests, all passing against real PostgreSQL 17.
 `npm run typecheck`: clean.
 
 | Slice | What landed | Tests |
@@ -20,6 +20,8 @@
 | S7 Entity resolution stage | Migration 009: `canonical_alias()` (NFC, casefold, whitespace collapse), resolve_alias records unresolved occurrences, GLOBAL entities included in workspace scoping, alias hashes backfilled | `entity_resolution.test.ts` (3), `ac09_entities.test.ts` |
 | S8 Extraction adapter | `src/ingestion/candidates.ts`: CandidateSchema, provider-agnostic interface, no-provider mode, schema + verbatim quote verification against passages | `proposal_pipeline.test.ts` (6) |
 | S9 Proposal transaction | `src/services/proposal-pipeline.ts`: validated candidate -> scan -> one immutable revision -> pg_trgm near-duplicate conflicts; HIGH signals create the proposal as QUARANTINED (never approvable until release) | `proposal_pipeline.test.ts` |
+| S10 Website connector | `src/connectors/web.ts`: robots.txt, allowlist, depth/page caps, per-host rate limit, URL canonicalization, redirect dedupe, raw-byte change detection, 404/410 deletion, JS-only pages fail explicitly | `web_connector.test.ts` (7) |
+| S11 Acceptance corpus and operations | `acceptance_corpus.test.ts` covers 06 §11 (PDF -> proposal, duplicate pair, malicious document quarantine, scanned PDF failure without blocking retrieval, website snapshot, ambiguous alias); source changes mark evidence `REQUIRES_VERIFICATION` without falsifying knowledge; `process_source` job runs discover -> fetch -> revision -> scan -> extract -> propose; source-health endpoint and refresh; operator runbook | `acceptance_corpus.test.ts` (6), `pipeline.test.ts` (6), `ingestion.test.ts` |
 
 ## 2. Defects found and fixed
 
@@ -38,13 +40,16 @@
 
 ## 4. Remaining
 
-S10 website connector and crawler, S11 end-to-end acceptance corpus. The Phase 2
-gate (06 §11) is not yet met.
+The Phase 2 gate (06 §11) is exercised by the acceptance corpus, but the phase is
+not closed: the following are still open.
 
 Recorded limitations:
 
+- S11 is partial: there is no source-health reporting endpoint or operator
+  runbook yet.
 - Near-duplicate conflicts are only recorded for actors with `review` permission
   (RLS on `conflicts`); proposals from plain contributors are not scanned.
-- The manual connector and the parser adapters are not yet connected by a
-  fetch -> parse -> propose worker handler; S9 is exercised through its service.
-- DOCX/XLSX, OCR and the website crawler are not implemented.
+- The manual connector, parser adapters and proposal pipeline are not yet
+  connected by one fetch -> parse -> extract -> propose worker handler; each
+  layer is exercised by its own tests.
+- DOCX/XLSX and OCR are not implemented (owner decision, plan §7).

@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { Identity } from '../db.js';
+import { fail } from '../errors.js';
 import { ingestSourceRevision } from './ingestion.js';
+import { enqueueJob } from './jobs.js';
 
 /**
  * Manual source entry: a new source per upload (identity `manual:<uuid>`,
@@ -27,6 +29,63 @@ export async function createManualSource(
     extractedText: input.content,
   });
   return { sourceId, sourceRevisionId: revision.sourceRevisionId, contentHash: revision.rawContentHash };
+}
+
+/** Source health: revision history, latest state and (for audit roles) recent jobs. */
+export async function getSourceHealth(client: PoolClient, sourceId: string): Promise<unknown> {
+  const source = await client.query(
+    `SELECT source_id, workspace_id, kind, title, url, status, created_at, updated_at
+       FROM sources WHERE source_id=$1`,
+    [sourceId],
+  );
+  const row = source.rows[0];
+  if (!row) fail('NOT_FOUND', 'source not found');
+
+  const revisions = await client.query(
+    `SELECT source_revision_id, revision_number, mime_type, byte_size, status, fetched_at,
+            extracted_text_hash IS NOT NULL AS has_extracted_text
+       FROM source_revisions WHERE source_id=$1 ORDER BY revision_number DESC`,
+    [sourceId],
+  );
+
+  let jobs: unknown[] = [];
+  const mayAudit = await client.query(`SELECT has_permission('audit', $1) AS allowed`, [row.workspace_id]);
+  if (mayAudit.rows[0]?.allowed) {
+    jobs = (await client.query(
+      `SELECT job_id, kind, status, attempts, last_error, created_at, finished_at
+         FROM jobs WHERE payload->>'sourceId' = $1 ORDER BY created_at DESC LIMIT 10`,
+      [sourceId],
+    )).rows;
+  }
+
+  return {
+    ...row,
+    revisionCount: revisions.rowCount,
+    latestRevision: revisions.rows[0] ?? null,
+    revisions: revisions.rows,
+    jobs,
+  };
+}
+
+/** Enqueues a web-source recrawl; at most one refresh per source per minute. */
+export async function requestSourceRefresh(
+  client: PoolClient,
+  identity: Identity,
+  sourceId: string,
+): Promise<{ jobId: string; created: boolean; sourceId: string }> {
+  const source = await client.query(`SELECT source_id, workspace_id, kind, url, status FROM sources WHERE source_id=$1`, [sourceId]);
+  const row = source.rows[0];
+  if (!row) fail('NOT_FOUND', 'source not found');
+  if (row.kind !== 'WEB') fail('VALIDATION_ERROR', 'only web sources can be refreshed');
+  if (row.status !== 'ACTIVE') fail('CONFLICT', 'source is not active');
+  const mayManage = await client.query(`SELECT has_permission('audit', $1) AS allowed`, [row.workspace_id]);
+  if (!mayManage.rows[0]?.allowed) fail('FORBIDDEN', 'source refresh requires a source manager role');
+
+  const bucket = Math.floor(Date.now() / 60_000);
+  const queued = await enqueueJob(client, identity, 'process_source', {
+    sourceId, mode: 'web', seedUrls: row.url ? [row.url] : undefined,
+  }, { idempotencyKey: `source_refresh:${sourceId}:${bucket}` });
+  return { ...queued, sourceId };
 }
 
 export async function listSources(client: PoolClient): Promise<unknown[]> {

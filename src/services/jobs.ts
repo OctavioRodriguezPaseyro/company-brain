@@ -36,11 +36,11 @@ export async function enqueueJob(
   const jobId = randomUUID();
   const inserted = await client.query(
     `INSERT INTO jobs(job_id, organization_id, kind, payload, idempotency_key, run_after, max_attempts)
-     VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7)
+     VALUES ($1,$2,$3,$4::jsonb,$5,coalesce($6::timestamptz, now()),$7)
      ON CONFLICT (organization_id, kind, idempotency_key) DO NOTHING
      RETURNING job_id`,
     [jobId, identity.organizationId, kind, JSON.stringify(payload), options.idempotencyKey,
-     options.runAfter ?? new Date(), options.maxAttempts ?? 5],
+     options.runAfter ?? null, options.maxAttempts ?? 5],
   );
   if (inserted.rows[0]) return { jobId, created: true };
   const existing = await client.query(

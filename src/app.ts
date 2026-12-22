@@ -13,7 +13,7 @@ import { approve, getReviewTask, listReviewTasks, quarantine, reject, release } 
 import {
   approveRelationship, listRelationships, proposeRelationship, rejectRelationship,
 } from './services/relationships.js';
-import { createManualSource, listSources } from './services/sources.js';
+import { createManualSource, getSourceHealth, listSources, requestSourceRefresh } from './services/sources.js';
 import { issueToken, listTokens, revokeToken } from './services/tokens.js';
 
 type Handler = (client: PoolClient, identity: Identity, request: FastifyRequest) => Promise<unknown>;
@@ -185,6 +185,16 @@ export function buildApp(databaseUrl: string): FastifyInstance {
   });
 
   guarded('get', '/v1/sources', async (client) => listSources(client));
+
+  guarded('get', '/v1/sources/:id', async (client, _identity, request) => {
+    const id = parse(z.object({ id: uuid }), request.params).id;
+    return getSourceHealth(client, id);
+  });
+
+  guarded('post', '/v1/sources/:id/refresh', async (client, identity, request) => {
+    const id = parse(z.object({ id: uuid }), request.params).id;
+    return requestSourceRefresh(client, identity, id);
+  });
 
   guarded('post', '/v1/entities', async (client, identity, request) => {
     const body = parse(z.object({
