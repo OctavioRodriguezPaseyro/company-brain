@@ -14,6 +14,7 @@ describe('AC-1 migrations apply cleanly to a fresh PostgreSQL database', () => {
       '1700000000006_acl_cache',
       '1700000000007_inline_revision_policy',
       '1700000000008_relationships',
+      '1700000000009_entity_resolution',
     ]);
   });
 

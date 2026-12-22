@@ -2,11 +2,11 @@
 
 **Charter:** `phase2-implementation.md` (granted 2026-12-22).
 **Plan:** `roadmap/phase-02-ingestion-plan.md`.
-**Status: IN PROGRESS.** Slices S1-S6 implemented; S7-S11 remain.
+**Status: IN PROGRESS.** Slices S1-S9 implemented; S10-S11 remain.
 
 ## 1. Executed and passed
 
-`npx vitest run`: 21 files, 103 tests, all passing against real PostgreSQL 17.
+`npx vitest run`: 23 files, 112 tests, all passing against real PostgreSQL 17.
 `npm run typecheck`: clean.
 
 | Slice | What landed | Tests |
@@ -17,6 +17,9 @@
 | S4 Parser port | `src/ingestion/parsers/`: magic-byte MIME verification, size/page limits before parsing, text adapter, sandboxed `pdftotext` adapter (separate process, timeout, bounded output), explicit `NO_TEXT_LAYER`/`ENCRYPTED` failures | `parsers.test.ts` (8) |
 | S5 Canonicalization and passages | `src/text.ts`: NFC/CRLF normalization, extracted-text hash, deterministic versioned passage segmentation, verbatim quote location | `connectors.test.ts`, `ingestion.test.ts` |
 | S6 Suspicious-content scan | `src/ingestion/scan.ts`: heuristic signals (instruction override, role impersonation, bidi/zero-width, hidden text, exfiltration links), severity, quarantine recommendation, log redaction; the worker records signals as revision metadata | `scan.test.ts` (5) |
+| S7 Entity resolution stage | Migration 009: `canonical_alias()` (NFC, casefold, whitespace collapse), resolve_alias records unresolved occurrences, GLOBAL entities included in workspace scoping, alias hashes backfilled | `entity_resolution.test.ts` (3), `ac09_entities.test.ts` |
+| S8 Extraction adapter | `src/ingestion/candidates.ts`: CandidateSchema, provider-agnostic interface, no-provider mode, schema + verbatim quote verification against passages | `proposal_pipeline.test.ts` (6) |
+| S9 Proposal transaction | `src/services/proposal-pipeline.ts`: validated candidate -> scan -> one immutable revision -> pg_trgm near-duplicate conflicts; HIGH signals create the proposal as QUARANTINED (never approvable until release) | `proposal_pipeline.test.ts` |
 
 ## 2. Defects found and fixed
 

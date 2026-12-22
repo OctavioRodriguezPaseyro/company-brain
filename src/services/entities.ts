@@ -49,7 +49,7 @@ export async function createEntity(
   if (alias) {
     await client.query(
       `INSERT INTO entity_aliases(organization_id, entity_id, alias, alias_hash, alias_type, language, created_by_id)
-       VALUES ($1,$2,$3,encode(digest(convert_to(lower(btrim($3)),'UTF8'),'sha256'),'hex'),'NAME','en',$4)`,
+       VALUES ($1,$2,$3,encode(digest(convert_to(canonical_alias($3),'UTF8'),'sha256'),'hex'),'NAME','en',$4)`,
       [organizationId, entityId, alias, actorId],
     );
   }

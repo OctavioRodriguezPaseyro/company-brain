@@ -139,7 +139,7 @@ export interface ProposalResult {
   knowledgeId: string;
   revisionId: string;
   contentHash: string;
-  status: 'PENDING_REVIEW';
+  status: 'PENDING_REVIEW' | 'QUARANTINED';
   reviewRequired: true;
 }
 
@@ -148,7 +148,9 @@ export async function createProposal(
   identity: Identity,
   input: ProposalInput,
   idemKey: string,
+  options: { initialStatus?: 'PENDING_REVIEW' | 'QUARANTINED' } = {},
 ): Promise<{ value: ProposalResult; status: number; replayed: boolean }> {
+  const initialStatus = options.initialStatus ?? 'PENDING_REVIEW';
   const access = await client.query(
     `SELECT w.kind, has_permission('propose', w.workspace_id) OR has_permission('create', w.workspace_id) AS may_propose
        FROM workspaces w WHERE w.workspace_id=$1 AND can_read_workspace(w.workspace_id)`,
@@ -192,8 +194,9 @@ export async function createProposal(
     const itemResult = await client.query(
       `INSERT INTO knowledge_items(organization_id, workspace_id, type, status, authority,
           created_by_type, created_by_id, owner_user_id)
-       VALUES ($1,$2,$3,'PENDING_REVIEW','UNVERIFIED_MANUAL',$4,$5,$6) RETURNING knowledge_id`,
-      [identity.organizationId, input.workspaceId, input.type, identity.actorType, identity.actorId, ownerUserId],
+       VALUES ($1,$2,$3,$4,'UNVERIFIED_MANUAL',$5,$6,$7) RETURNING knowledge_id`,
+      [identity.organizationId, input.workspaceId, input.type, initialStatus,
+       identity.actorType, identity.actorId, ownerUserId],
     );
     const knowledgeId = String(itemResult.rows[0].knowledge_id);
 
@@ -204,9 +207,10 @@ export async function createProposal(
       `INSERT INTO knowledge_revisions(revision_id, organization_id, knowledge_id, revision_number, title, content,
           structured, language, content_hash, authority, status, valid_from, valid_until,
           created_by_type, created_by_id, proposal_key)
-       VALUES ($1,$2,$3,1,$4,$5,$6::jsonb,$7,$8,'UNVERIFIED_MANUAL','PENDING_REVIEW',$9,$10,$11,$12,$13)`,
+       VALUES ($1,$2,$3,1,$4,$5,$6::jsonb,$7,$8,'UNVERIFIED_MANUAL',$9,$10,$11,$12,$13,$14)`,
       [revisionId, identity.organizationId, knowledgeId, input.title, input.content, JSON.stringify(input.structured ?? {}),
-       language, hash, input.validFrom ?? null, input.validUntil ?? null, identity.actorType, identity.actorId, idemKey],
+       language, hash, initialStatus, input.validFrom ?? null, input.validUntil ?? null,
+       identity.actorType, identity.actorId, idemKey],
     );
 
     await insertRevisionChildren(
@@ -227,7 +231,7 @@ export async function createProposal(
       action: 'proposal.created', targetType: 'KNOWLEDGE', targetId: knowledgeId, afterHash: hash,
     });
     return {
-      value: { knowledgeId, revisionId, contentHash: hash, status: 'PENDING_REVIEW', reviewRequired: true },
+      value: { knowledgeId, revisionId, contentHash: hash, status: initialStatus, reviewRequired: true },
       status: 202,
     };
   });
