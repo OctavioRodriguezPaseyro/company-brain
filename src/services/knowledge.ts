@@ -5,8 +5,11 @@ import { fail } from '../errors.js';
 import { contentHash, fingerprint } from '../hash.js';
 import { withIdempotency } from '../idempotency.js';
 import type { ClaimInput, EvidenceInput, ProposalInput } from '../types.js';
+import { getKms, openField, sealFields } from '../crypto/content.js';
 import { writeAuditEvent } from './audit.js';
 import { requireResolved } from './entities.js';
+import { isKeyUsable } from './erasure.js';
+import { ensureUserKey } from './user-keys.js';
 
 const HASH_ALGORITHM = 'SHA-256';
 const CANON_VERSION = 'CH-CANON-v1';
@@ -105,6 +108,7 @@ async function insertRevisionChildren(
   claims: BuiltClaim[],
   entityLinks: EntityLink[],
   evidence: EvidenceRow[],
+  seal?: { keyId: string },
 ): Promise<void> {
   for (const claim of claims) {
     await client.query(
@@ -125,12 +129,25 @@ async function insertRevisionChildren(
     );
   }
   for (const item of evidence) {
+    let quote = item.quote;
+    let quoteCiphertext: Buffer | null = null;
+    let wrappedDek: Buffer | null = null;
+    let keyId: string | null = null;
+    if (seal) {
+      const kms = getKms();
+      if (!kms) fail('PROVIDER_UNAVAILABLE', 'personal content encryption is not configured');
+      const sealed = sealFields(kms, seal.keyId, [item.quote]);
+      quote = '[encrypted]';
+      quoteCiphertext = sealed.ciphertexts[0]!;
+      wrappedDek = sealed.wrappedDek;
+      keyId = sealed.keyId;
+    }
     await client.query(
       `INSERT INTO knowledge_evidence(organization_id, revision_id, source_revision_id, locator,
-          quote, quote_hash, extraction_method, status)
-       VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,'ACTIVE')`,
-      [organizationId, revisionId, item.sourceRevisionId, JSON.stringify(item.locator), item.quote,
-       item.quoteHash ?? fingerprint(item.quote), item.extractionMethod],
+          quote, quote_hash, quote_ciphertext, wrapped_dek, key_id, extraction_method, status)
+       VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10,'ACTIVE')`,
+      [organizationId, revisionId, item.sourceRevisionId, JSON.stringify(item.locator), quote,
+       item.quoteHash ?? fingerprint(item.quote), quoteCiphertext, wrappedDek, keyId, item.extractionMethod],
     );
   }
 }
@@ -200,17 +217,40 @@ export async function createProposal(
     );
     const knowledgeId = String(itemResult.rows[0].knowledge_id);
 
+    // Personal-scope content is sealed at write: ciphertext columns hold the
+    // data, the plaintext columns hold a tombstone (05 §8.2, 03 §8).
+    let sealedRevision: {
+      contentCiphertext: Buffer; structuredCiphertext: Buffer; wrappedDek: Buffer; keyId: string;
+    } | null = null;
+    if (ownerUserId) {
+      const kms = getKms();
+      if (!kms) fail('PROVIDER_UNAVAILABLE', 'personal content encryption is not configured');
+      const keyId = await ensureUserKey(client, ownerUserId);
+      const sealed = sealFields(kms, keyId, [input.content, JSON.stringify(input.structured ?? {})]);
+      sealedRevision = {
+        contentCiphertext: sealed.ciphertexts[0]!,
+        structuredCiphertext: sealed.ciphertexts[1]!,
+        wrappedDek: sealed.wrappedDek,
+        keyId,
+      };
+    }
+
     // No RETURNING: the SELECT policy cannot see a revision that was not
     // committed yet, and RETURNING is filtered through it.
     const revisionId = randomUUID();
     await client.query(
       `INSERT INTO knowledge_revisions(revision_id, organization_id, knowledge_id, revision_number, title, content,
           structured, language, content_hash, authority, status, valid_from, valid_until,
-          created_by_type, created_by_id, proposal_key)
-       VALUES ($1,$2,$3,1,$4,$5,$6::jsonb,$7,$8,'UNVERIFIED_MANUAL',$9,$10,$11,$12,$13,$14)`,
-      [revisionId, identity.organizationId, knowledgeId, input.title, input.content, JSON.stringify(input.structured ?? {}),
+          created_by_type, created_by_id, proposal_key,
+          content_ciphertext, structured_ciphertext, wrapped_dek, key_id)
+       VALUES ($1,$2,$3,1,$4,$5,$6::jsonb,$7,$8,'UNVERIFIED_MANUAL',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+      [revisionId, identity.organizationId, knowledgeId, input.title,
+       sealedRevision ? '[encrypted]' : input.content,
+       sealedRevision ? '{}' : JSON.stringify(input.structured ?? {}),
        language, hash, initialStatus, input.validFrom ?? null, input.validUntil ?? null,
-       identity.actorType, identity.actorId, idemKey],
+       identity.actorType, identity.actorId, idemKey,
+       sealedRevision?.contentCiphertext ?? null, sealedRevision?.structuredCiphertext ?? null,
+       sealedRevision?.wrappedDek ?? null, sealedRevision?.keyId ?? null],
     );
 
     await insertRevisionChildren(
@@ -221,6 +261,7 @@ export async function createProposal(
         quote: item.quote,
         extractionMethod: item.extractionMethod ?? 'HUMAN',
       })),
+      sealedRevision ? { keyId: sealedRevision.keyId } : undefined,
     );
     await client.query(
       `INSERT INTO review_tasks(organization_id, target_type, target_id, revision_id, content_hash, status, workspace_id)
@@ -355,7 +396,7 @@ export async function modifyRevision(
     `SELECT t.review_task_id, t.status AS task_status, t.target_id, t.revision_id,
             i.organization_id, i.workspace_id,
             r.revision_number, r.title, r.content, r.structured, r.language,
-            r.content_hash, r.authority, r.valid_from, r.valid_until, r.status AS revision_status
+            r.content_hash, r.authority, r.valid_from, r.valid_until, r.status AS revision_status, r.key_id
        FROM review_tasks t
        JOIN knowledge_items i ON i.knowledge_id = t.target_id
        JOIN knowledge_revisions r ON r.revision_id = t.revision_id
@@ -368,6 +409,7 @@ export async function modifyRevision(
     fail('CONFLICT', 'review task already decided');
   }
   if (row.revision_status !== 'PENDING_REVIEW') fail('STALE_REVISION', 'revision is not pending review');
+  if (row.key_id) fail('CONFLICT', 'sealed personal content cannot be revised yet');
   const allowed = await client.query(`SELECT has_permission('review', $1) AS allowed`, [row.workspace_id]);
   if (!allowed.rows[0]?.allowed) fail('FORBIDDEN', 'review permission required');
 
@@ -509,6 +551,7 @@ export async function proposeUpdate(
     const baseRes = await client.query(`SELECT * FROM knowledge_revisions WHERE revision_id=$1`, [row.current_revision_id]);
     const base = baseRes.rows[0];
     if (!base || base.status !== 'APPROVED') fail('CONFLICT', 'current revision is not approved');
+    if (base.key_id) fail('CONFLICT', 'sealed personal content cannot be revised yet');
 
     const language = input.language ?? String(base.language);
     const validFrom = input.validFrom !== undefined ? input.validFrom : base.valid_from;
@@ -568,10 +611,39 @@ export async function proposeUpdate(
   return result.value;
 }
 
+/**
+ * Opens sealed fields of one row when its key is still usable. Never throws:
+ * a destroyed key yields nulls with the given state marker.
+ */
+async function openSealed(
+  client: PoolClient,
+  row: { key_id: string | null; wrapped_dek: Buffer | null },
+  fields: Record<string, Buffer | null>,
+): Promise<{ state: 'PLAIN' | 'SEALED' | 'ERASED' | 'UNAVAILABLE'; values: Record<string, string | null> }> {
+  if (!row.key_id) return { state: 'PLAIN', values: {} };
+  const kms = getKms();
+  const usable = await isKeyUsable(client, row.key_id);
+  if (!usable) return { state: 'ERASED', values: Object.fromEntries(Object.keys(fields).map((name) => [name, null])) };
+  if (!kms || !row.wrapped_dek) {
+    return { state: 'UNAVAILABLE', values: Object.fromEntries(Object.keys(fields).map((name) => [name, null])) };
+  }
+  const values: Record<string, string | null> = {};
+  for (const [name, ciphertext] of Object.entries(fields)) {
+    try {
+      values[name] = ciphertext
+        ? openField(kms, { wrappedDek: row.wrapped_dek, keyId: row.key_id }, ciphertext, false)
+        : null;
+    } catch {
+      values[name] = null;
+    }
+  }
+  return { state: 'SEALED', values };
+}
+
 export async function getKnowledge(client: PoolClient, knowledgeId: string): Promise<unknown> {
   const item = await client.query(
     `SELECT knowledge_id, organization_id, workspace_id, type, status, authority, current_revision_id,
-            created_at, updated_at
+            owner_user_id, created_at, updated_at
        FROM knowledge_items WHERE knowledge_id=$1`,
     [knowledgeId],
   );
@@ -583,11 +655,24 @@ export async function getKnowledge(client: PoolClient, knowledgeId: string): Pro
     const rev = await client.query(
       `SELECT revision_id, revision_number, title, content, structured, language, content_hash,
               status, verification_state, recorded_at, superseded_at, last_verified_at,
-              valid_from, valid_until
+              valid_from, valid_until, content_ciphertext, structured_ciphertext, wrapped_dek, key_id
          FROM knowledge_revisions WHERE revision_id=$1`,
       [revisionId],
     );
     revision = rev.rows[0] ?? null;
+    if (revision) {
+      const opened = await openSealed(client, revision, {
+        content: revision.content_ciphertext, structured: revision.structured_ciphertext,
+      });
+      if (opened.state !== 'PLAIN') {
+        revision.content = opened.values.content;
+        revision.structured = opened.values.structured ? JSON.parse(opened.values.structured) : null;
+        revision.contentState = opened.state;
+      }
+      delete revision.content_ciphertext;
+      delete revision.structured_ciphertext;
+      delete revision.wrapped_dek;
+    }
   }
   const claims = await client.query(
     `SELECT c.* FROM knowledge_claims c JOIN knowledge_revisions r ON r.revision_id=c.revision_id
@@ -595,7 +680,8 @@ export async function getKnowledge(client: PoolClient, knowledgeId: string): Pro
     [knowledgeId],
   );
   const evidence = await client.query(
-    `SELECT e.evidence_id, e.source_revision_id, e.locator, e.quote, e.status, s.source_id, s.title AS source_title, s.url
+    `SELECT e.evidence_id, e.source_revision_id, e.locator, e.quote, e.status, s.source_id,
+            s.title AS source_title, s.url, e.quote_ciphertext, e.wrapped_dek, e.key_id
        FROM knowledge_evidence e
        JOIN knowledge_revisions r ON r.revision_id=e.revision_id
        LEFT JOIN source_revisions sr ON sr.source_revision_id=e.source_revision_id
@@ -603,6 +689,13 @@ export async function getKnowledge(client: PoolClient, knowledgeId: string): Pro
       WHERE r.knowledge_id=$1 AND r.status='APPROVED' AND e.status='ACTIVE'`,
     [knowledgeId],
   );
+  for (const evidenceRow of evidence.rows) {
+    const opened = await openSealed(client, evidenceRow, { quote: evidenceRow.quote_ciphertext });
+    if (opened.state !== 'PLAIN') evidenceRow.quote = opened.values.quote;
+    delete evidenceRow.quote_ciphertext;
+    delete evidenceRow.wrapped_dek;
+    delete evidenceRow.key_id;
+  }
   const conflicts = revisionId ? await client.query(
     `SELECT conflict_id, kind, status FROM conflicts
       WHERE organization_id=$1 AND $2 = ANY(involved_revision_ids) AND status='OPEN'`,

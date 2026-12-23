@@ -18,6 +18,8 @@ import {
 } from './services/relationships.js';
 import { createManualSource, getSourceHealth, listSources, requestSourceRefresh } from './services/sources.js';
 import { issueToken, listTokens, revokeToken } from './services/tokens.js';
+import { setKms } from './crypto/content.js';
+import type { LocalKms } from './crypto/kms.js';
 import { registerMcp } from './mcp/server.js';
 import {
   approveErasure, createErasureRequest, listErasureRequests, rejectErasure, setLegalHold,
@@ -31,6 +33,8 @@ import { registerWebUi } from './web/routes.js';
 export interface AppOptions {
   /** Optional model provider; retrieval works without one (OPS-015). */
   embeddingProvider?: EmbeddingProvider;
+  /** Key service for sealing personal content; personal writes fail closed without it. */
+  kms?: LocalKms;
 }
 
 type Handler = (client: PoolClient, identity: Identity, request: FastifyRequest) => Promise<unknown>;
@@ -113,6 +117,7 @@ const searchSchema = z.object({
 
 export function buildApp(databaseUrl: string, options: AppOptions = {}): FastifyInstance {
   const embeddingProvider = options.embeddingProvider ?? new DisabledEmbeddingProvider();
+  setKms(options.kms);
   const app = Fastify({
     // Structured JSON logs outside tests; credential-bearing fields are never logged (SEC-023).
     logger: process.env.NODE_ENV === 'test'

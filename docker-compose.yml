@@ -21,6 +21,9 @@ services:
       MIGRATION_DATABASE_URL: postgres://postgres:phase0@db:5432/company_brain
       DATABASE_URL: postgres://app_login:phase0@db:5432/company_brain
       APP_DB_PASSWORD: phase0
+      # Dev-only master key for the local KMS stub (32 bytes, base64).
+      # Replace with a secret-managed key; losing it makes sealed content unreadable.
+      COMPANY_BRAIN_MASTER_KEY: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
       COMPANY_BRAIN_ORG_ID: 11111111-2222-4222-8222-333333333333
       COMPANY_BRAIN_ORG_SLUG: company
       COMPANY_BRAIN_ORG_NAME: Company

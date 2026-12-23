@@ -1,9 +1,10 @@
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
+import { kmsFromEnv } from './crypto/content.js';
 import { closePool } from './db.js';
 
 const config = loadConfig();
-const app = buildApp(config.databaseUrl);
+const app = buildApp(config.databaseUrl, { kms: kmsFromEnv() });
 
 async function main(): Promise<void> {
   await app.listen({ port: config.port, host: '0.0.0.0' });

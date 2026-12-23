@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import pg from 'pg';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/app.js';
+import { LocalKms } from '../../src/crypto/kms.js';
 import { DeterministicEmbeddingProvider } from '../../src/services/embeddings.js';
 
 function loadEnv(): Record<string, string> {
@@ -21,6 +22,7 @@ export const env = loadEnv();
 // tests that need "no provider" build their own app instance.
 export const app: FastifyInstance = buildApp(env.DATABASE_URL!, {
   embeddingProvider: new DeterministicEmbeddingProvider(),
+  kms: new LocalKms(Buffer.alloc(32, 3)),
 });
 export const admin = new pg.Pool({ connectionString: env.ADMIN_DATABASE_URL, max: 4 });
 

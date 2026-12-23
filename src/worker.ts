@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { loadConfig } from './config.js';
+import { kmsFromEnv, setKms } from './crypto/content.js';
 import { closePool, getPool, withActor, type Identity } from './db.js';
 import { processSource } from './ingestion/pipeline.js';
 import { scanContent, shouldQuarantine } from './ingestion/scan.js';
@@ -12,6 +13,7 @@ import { processNextJob, reapExpiredLeases, type JobHandlers } from './services/
  * identity (never approves, never reviews). Handlers are registered here.
  */
 const config = loadConfig();
+setKms(kmsFromEnv());
 const workerId = `${hostname()}:${process.pid}`;
 const workerActorId = process.env.COMPANY_BRAIN_WORKER_ACTOR_ID ?? '00000000-0000-4000-8000-0000000000a1';
 const pollMs = Number(process.env.WORKER_POLL_MS ?? 1000);
