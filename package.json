@@ -20,7 +20,8 @@
     "test": "vitest run",
     "test:integration": "vitest run tests/integration",
     "bench": "tsx scripts/bench.mts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "eval": "tsx scripts/eval-retrieval.mts"
   },
   "dependencies": {
     "@opentelemetry/api": "^1.10.0",
