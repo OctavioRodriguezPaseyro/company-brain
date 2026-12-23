@@ -94,6 +94,40 @@ describe('reviewer web UI (Phase 10 MVP)', () => {
     expect(item.rows[0].status).toBe('REJECTED');
   });
 
+  it('modifies, quarantines and releases through the UI', async () => {
+    const proposal = await createProposal(OWNER_TOKEN, { type: 'NOTE' });
+    const task = await findTaskFor(proposal.body.knowledgeId);
+    const reviewer = await login(REVIEWER_TOKEN);
+
+    const modified = await api('POST', `/ui/review/${task.review_task_id}/modify`, undefined,
+      form({ csrf: reviewer.csrf, title: 'Corrected title', content: 'Corrected content', comment: 'fix' }),
+      { ...FORM, cookie: reviewer.cookie });
+    expect(modified.status).toBe(303);
+    const revisions = await admin.query('SELECT count(*)::int AS n FROM knowledge_revisions WHERE knowledge_id=$1', [proposal.body.knowledgeId]);
+    expect(revisions.rows[0].n).toBe(2);
+
+    const nextTask = (await admin.query(
+      `SELECT review_task_id FROM review_tasks WHERE target_id=$1 AND status='CREATED' ORDER BY created_at DESC LIMIT 1`,
+      [proposal.body.knowledgeId],
+    )).rows[0].review_task_id;
+    const quarantined = await api('POST', `/ui/review/${nextTask}/quarantine`, undefined,
+      form({ csrf: reviewer.csrf, securityRationale: 'injection signal' }), { ...FORM, cookie: reviewer.cookie });
+    expect(quarantined.status).toBe(303);
+    const item = await admin.query('SELECT status FROM knowledge_items WHERE knowledge_id=$1', [proposal.body.knowledgeId]);
+    expect(item.rows[0].status).toBe('QUARANTINED');
+
+    const sameActor = await api('POST', `/ui/knowledge/${proposal.body.knowledgeId}/release`, undefined,
+      form({ csrf: reviewer.csrf, securityRationale: 'self release' }), { ...FORM, cookie: reviewer.cookie });
+    expect(sameActor.status).toBe(403);
+
+    const owner = await login(OWNER_TOKEN);
+    const released = await api('POST', `/ui/knowledge/${proposal.body.knowledgeId}/release`, undefined,
+      form({ csrf: owner.csrf, securityRationale: 'rechecked' }), { ...FORM, cookie: owner.cookie });
+    expect(released.status).toBe(303);
+    const after = await admin.query('SELECT status FROM knowledge_items WHERE knowledge_id=$1', [proposal.body.knowledgeId]);
+    expect(after.rows[0].status).toBe('PENDING_REVIEW');
+  });
+
   it('renders untrusted knowledge as inert text (no XSS)', async () => {
     const marker = `xss${randomUUID().slice(0, 8)}`;
     const payload = `<script>alert('${marker}')</script>`;

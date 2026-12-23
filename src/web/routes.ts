@@ -8,8 +8,8 @@ import {
   issueAgentCredential, listAgents, revokeAgentCredential,
 } from '../services/agents.js';
 import { listAudit, verifyAuditChain } from '../services/audit.js';
-import { getKnowledge, listRevisions, search } from '../services/knowledge.js';
-import { approve, getReviewTask, listReviewTasks, reject } from '../services/reviews.js';
+import { getKnowledge, listRevisions, modifyRevision, search } from '../services/knowledge.js';
+import { approve, getReviewTask, listReviewTasks, quarantine, reject, release } from '../services/reviews.js';
 import { badge, html, layout } from './html.js';
 
 const SESSION_COOKIE = 'cb_session';
@@ -197,8 +197,23 @@ export function registerWebUi(app: FastifyInstance, pool: Pool): void {
         <table>${revisions.map((r: any) => html`<tr>
           <td>v${r.revision_number}</td><td>${badge(r.status)}</td><td><code>${r.content_hash}</code></td>
         </tr>`)}</table>
+        ${item.status === 'QUARANTINED' ? html`
+          <h2>Release</h2>
+          <form method="post" action="/ui/knowledge/${id}/release">
+            <input type="hidden" name="csrf" value="${cookies(request)[CSRF_COOKIE] ?? ''}">
+            <label>Security rationale <textarea name="securityRationale" required></textarea></label>
+            <button type="submit">Release (returns to review)</button>
+          </form>` : ''}
         <p><a href="/ui/search">Back to search</a></p>`,
     });
+  }));
+
+  app.post('/ui/knowledge/:id/release', authed(async (identity, request, _reply, client) => {
+    assertCsrf(request);
+    const id = String((request.params as { id: string }).id);
+    const body = (request.body ?? {}) as FormBody;
+    await release(client, identity, id, body.securityRationale ?? '');
+    return redirect(`/ui/knowledge/${id}`);
   }));
 
   app.get('/ui/agents', authed(async (identity, request, _reply, client) => {
@@ -429,8 +444,40 @@ export function registerWebUi(app: FastifyInstance, pool: Pool): void {
           <input type="hidden" name="csrf" value="${csrf}">
           <label>Rationale <textarea name="rationale" required></textarea></label>
           <button type="submit">Reject</button>
+        </form>
+        <form method="post" action="/ui/review/${id}/modify">
+          <input type="hidden" name="csrf" value="${csrf}">
+          <label>Modified title <input name="title" value="${task.title}"></label>
+          <label>Modified content <textarea name="content">${task.content}</textarea></label>
+          <label>Comment <input name="comment" required></label>
+          <button type="submit">Modify (creates a new revision)</button>
+        </form>
+        <form method="post" action="/ui/review/${id}/quarantine">
+          <input type="hidden" name="csrf" value="${csrf}">
+          <label>Security rationale <textarea name="securityRationale" required></textarea></label>
+          <button type="submit">Quarantine</button>
         </form>`,
     });
+  }));
+
+  app.post('/ui/review/:id/modify', authed(async (identity, request, _reply, client) => {
+    assertCsrf(request);
+    const id = String((request.params as { id: string }).id);
+    const body = (request.body ?? {}) as FormBody;
+    await modifyRevision(client, identity, id, {
+      title: body.title || undefined,
+      content: body.content || undefined,
+      comment: body.comment ?? '',
+    });
+    return redirect('/ui/review');
+  }));
+
+  app.post('/ui/review/:id/quarantine', authed(async (identity, request, _reply, client) => {
+    assertCsrf(request);
+    const id = String((request.params as { id: string }).id);
+    const body = (request.body ?? {}) as FormBody;
+    await quarantine(client, identity, id, body.securityRationale ?? '');
+    return redirect('/ui/review');
   }));
 
   app.post('/ui/review/:id/approve', authed(async (identity, request, _reply, client) => {
