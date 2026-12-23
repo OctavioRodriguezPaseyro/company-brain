@@ -38,12 +38,13 @@
 ## 4. Follow-up increment (2026-12-23)
 
 Added the audit history screen (with hash-chain verification over the visible
-slice) and the maintenance/health screen (job states, expired leases, source
-count; job details only for administrator roles). `admin_ui.test.ts` covers both,
+slice), the maintenance/health screen (job states, expired leases, source
+count), the agents screen (credential issuance shown once, revocation), the
+usage/cost screen and the permission matrix. Job, usage and permission details
+are restricted to administrator roles. `admin_ui.test.ts` covers each screen,
 including the non-administrator view.
 
 ## 5. Remaining for the full product
 
-Admin (permissions, agents, usage), entity management, quarantine/release/modify
-screens, notifications, richer editor, accessibility audit, Playwright browser
-tests, i18n.
+Entity management, quarantine/release/modify screens, notifications, richer
+editor, accessibility audit, Playwright browser tests, i18n.

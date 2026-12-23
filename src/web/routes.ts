@@ -4,6 +4,9 @@ import type { Pool, PoolClient } from 'pg';
 import { authenticate } from '../auth.js';
 import { withActor, type Identity } from '../db.js';
 import { HttpError, fail } from '../errors.js';
+import {
+  issueAgentCredential, listAgents, revokeAgentCredential,
+} from '../services/agents.js';
 import { listAudit, verifyAuditChain } from '../services/audit.js';
 import { getKnowledge, listRevisions, search } from '../services/knowledge.js';
 import { approve, getReviewTask, listReviewTasks, reject } from '../services/reviews.js';
@@ -195,6 +198,133 @@ export function registerWebUi(app: FastifyInstance, pool: Pool): void {
           <td>v${r.revision_number}</td><td>${badge(r.status)}</td><td><code>${r.content_hash}</code></td>
         </tr>`)}</table>
         <p><a href="/ui/search">Back to search</a></p>`,
+    });
+  }));
+
+  app.get('/ui/agents', authed(async (identity, request, _reply, client) => {
+    const agents = await listAgents(client) as any[];
+    const credentials = await client.query(
+      `SELECT credential_id, agent_id, token_prefix, scopes, expires_at, revoked_at, created_at
+         FROM agent_credentials ORDER BY created_at DESC`,
+    );
+    const csrf = cookies(request)[CSRF_COOKIE] ?? '';
+    return page(200, {
+      title: 'Agents',
+      identity,
+      csrf,
+      body: html`<h1>Agents</h1>
+        ${agents.length === 0 ? html`<p class="muted">No agents registered. Create one with <code>POST /v1/agents</code>.</p>` : ''}
+        ${agents.map((agent: any) => html`
+          <section>
+            <h2>${agent.name} ${badge(agent.status)}</h2>
+            <p class="muted">limits: ${agent.request_limit_per_min}/min · ${agent.token_limit_per_day} tokens/day · USD ${agent.cost_limit_usd_day}/day</p>
+            <table>
+              <tr><th>Credential</th><th>Scopes</th><th>Expires</th><th>State</th><th></th></tr>
+              ${credentials.rows.filter((c: any) => c.agent_id === agent.agent_id).map((c: any) => html`<tr>
+                <td><code>${c.token_prefix}…</code></td>
+                <td>${(c.scopes as string[]).join(', ')}</td>
+                <td>${new Date(c.expires_at).toISOString().slice(0, 10)}</td>
+                <td>${c.revoked_at ? badge('REJECTED') : badge('APPROVED')}</td>
+                <td>${c.revoked_at ? '' : html`<form method="post" action="/ui/agents/${agent.agent_id}/credentials/${c.credential_id}/revoke">
+                  <input type="hidden" name="csrf" value="${csrf}">
+                  <button type="submit">Revoke</button>
+                </form>`}</td>
+              </tr>`)}
+            </table>
+            <form method="post" action="/ui/agents/${agent.agent_id}/credentials">
+              <input type="hidden" name="csrf" value="${csrf}">
+              <button type="submit">Issue credential</button>
+            </form>
+          </section>`)}`,
+    });
+  }));
+
+  app.post('/ui/agents/:id/credentials', authed(async (identity, request, _reply, client) => {
+    assertCsrf(request);
+    const id = String((request.params as { id: string }).id);
+    const issued = await issueAgentCredential(client, identity, id, 30);
+    return page(201, {
+      title: 'Credential issued',
+      identity,
+      csrf: cookies(request)[CSRF_COOKIE],
+      body: html`<h1>Credential issued</h1>
+        <p class="error">Copy it now: it is shown once and only its hash is stored.</p>
+        <pre>${issued.token}</pre>
+        <p class="muted">scopes: ${issued.scopes.join(', ')} · expires ${issued.expiresAt}</p>
+        <p><a href="/ui/agents">Back to agents</a></p>`,
+    });
+  }));
+
+  app.post('/ui/agents/:id/credentials/:credentialId/revoke', authed(async (identity, request, _reply, client) => {
+    assertCsrf(request);
+    const params = request.params as { id: string; credentialId: string };
+    await revokeAgentCredential(client, identity, params.id, params.credentialId);
+    return redirect('/ui/agents');
+  }));
+
+  app.get('/ui/usage', authed(async (identity, request, _reply, client) => {
+    const mayAudit = await client.query(`SELECT has_permission('audit', NULL) AS allowed`);
+    const isAdmin = Boolean(mayAudit.rows[0]?.allowed);
+    const rows = isAdmin
+      ? (await client.query(
+          `SELECT u.agent_id, a.name, u.window_start, u.requests, u.tokens, u.cost_usd
+             FROM usage_counters u JOIN agents a ON a.agent_id = u.agent_id
+            ORDER BY u.window_start DESC, a.name LIMIT 200`,
+        )).rows
+      : [];
+    return page(200, {
+      title: 'Usage',
+      identity,
+      csrf: cookies(request)[CSRF_COOKIE],
+      body: html`<h1>Usage &amp; cost</h1>
+        ${isAdmin ? (rows.length === 0 ? html`<p class="muted">No usage recorded yet.</p>` : html`
+          <table>
+            <tr><th>Agent</th><th>Window</th><th>Requests</th><th>Tokens</th><th>Cost (USD)</th></tr>
+            ${rows.map((r: any) => html`<tr>
+              <td>${r.name}</td>
+              <td>${new Date(r.window_start).toISOString().slice(0, 16)}</td>
+              <td>${r.requests}</td><td>${r.tokens}</td><td>${r.cost_usd}</td>
+            </tr>`)}
+          </table>`)
+        : html`<p class="muted">Usage and cost details require an administrator (audit) role.</p>`}`,
+    });
+  }));
+
+  app.get('/ui/permissions', authed(async (identity, request, _reply, client) => {
+    const members = await client.query(
+      `SELECT m.role, m.revoked_at, u.email, u.user_id
+         FROM organization_members m JOIN users u ON u.user_id = m.user_id ORDER BY u.email`,
+    );
+    const workspaceRoles = await client.query(
+      `SELECT w.name AS workspace, wm.role, u.email
+         FROM workspace_members wm
+         JOIN workspaces w ON w.workspace_id = wm.workspace_id
+         JOIN users u ON u.user_id = wm.user_id
+        WHERE wm.revoked_at IS NULL ORDER BY w.name, u.email`,
+    );
+    const grants = await client.query(
+      `SELECT a.name AS agent, g.workspace_id, g.permissions, g.revoked_at
+         FROM access_grants g JOIN agents a ON a.agent_id = g.agent_id ORDER BY a.name`,
+    );
+    const mayAudit = await client.query(`SELECT has_permission('audit', NULL) AS allowed`);
+    if (!mayAudit.rows[0]?.allowed) fail('FORBIDDEN', 'permissions require an administrator role');
+    return page(200, {
+      title: 'Permissions',
+      identity,
+      csrf: cookies(request)[CSRF_COOKIE],
+      body: html`<h1>Permissions</h1>
+        <h2>Organization members</h2>
+        <table><tr><th>Email</th><th>Role</th><th>State</th></tr>
+          ${members.rows.map((m: any) => html`<tr><td>${m.email}</td><td>${m.role}</td><td>${m.revoked_at ? 'revoked' : 'active'}</td></tr>`)}
+        </table>
+        <h2>Workspace roles</h2>
+        <table><tr><th>Workspace</th><th>Email</th><th>Role</th></tr>
+          ${workspaceRoles.rows.map((w: any) => html`<tr><td>${w.workspace}</td><td>${w.email}</td><td>${w.role}</td></tr>`)}
+        </table>
+        <h2>Agent grants</h2>
+        <table><tr><th>Agent</th><th>Workspace</th><th>Permissions</th><th>State</th></tr>
+          ${grants.rows.map((g: any) => html`<tr><td>${g.agent}</td><td>${String(g.workspace_id ?? 'all')}</td><td>${(g.permissions as string[]).join(', ')}</td><td>${g.revoked_at ? 'revoked' : 'active'}</td></tr>`)}
+        </table>`,
     });
   }));
 
