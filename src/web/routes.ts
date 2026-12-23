@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from 'pg';
 import { authenticate } from '../auth.js';
 import { withActor, type Identity } from '../db.js';
 import { HttpError, fail } from '../errors.js';
+import { listAudit, verifyAuditChain } from '../services/audit.js';
 import { getKnowledge, listRevisions, search } from '../services/knowledge.js';
 import { approve, getReviewTask, listReviewTasks, reject } from '../services/reviews.js';
 import { badge, html, layout } from './html.js';
@@ -194,6 +195,61 @@ export function registerWebUi(app: FastifyInstance, pool: Pool): void {
           <td>v${r.revision_number}</td><td>${badge(r.status)}</td><td><code>${r.content_hash}</code></td>
         </tr>`)}</table>
         <p><a href="/ui/search">Back to search</a></p>`,
+    });
+  }));
+
+  app.get('/ui/audit', authed(async (identity, request, _reply, client) => {
+    const chain = await verifyAuditChain(client);
+    const events = await listAudit(client, { limit: 100 }) as any[];
+    return page(200, {
+      title: 'Audit',
+      identity,
+      csrf: cookies(request)[CSRF_COOKIE],
+      body: html`<h1>Audit history</h1>
+        <p>${chain.brokenLinks === 0
+          ? html`<span class="badge ok">chain verified</span>`
+          : html`<span class="badge danger">chain broken (${chain.brokenLinks})</span>`}
+          <small class="muted">${chain.events} event(s) visible to you; showing the latest ${events.length}.</small></p>
+        <table>
+          <tr><th>Seq</th><th>When</th><th>Actor</th><th>Action</th><th>Target</th><th>Event hash</th></tr>
+          ${events.map((e: any) => html`<tr>
+            <td>${e.seq}</td>
+            <td>${new Date(e.occurred_at).toISOString().slice(0, 19)}</td>
+            <td>${e.actor_type}</td>
+            <td>${e.action}</td>
+            <td>${e.target_type} ${String(e.target_id ?? '').slice(0, 8)}</td>
+            <td><code>${String(e.event_hash).slice(0, 16)}…</code></td>
+          </tr>`)}
+        </table>
+        <p class="muted">Events are append-only and hash-chained; they can never be edited or deleted.</p>`,
+    });
+  }));
+
+  app.get('/ui/maintenance', authed(async (identity, request, _reply, client) => {
+    const mayAudit = await client.query(`SELECT has_permission('audit', NULL) AS allowed`);
+    const isAdmin = Boolean(mayAudit.rows[0]?.allowed);
+    const jobs = isAdmin
+      ? (await client.query(`SELECT status::text AS status, count(*)::int AS n FROM jobs GROUP BY 1 ORDER BY 1`)).rows
+      : [];
+    const expired = isAdmin
+      ? (await client.query(`SELECT count(*)::int AS n FROM jobs WHERE status='RUNNING' AND lease_expires_at < now()`)).rows[0].n
+      : 0;
+    const sources = (await client.query(`SELECT count(*)::int AS n FROM sources`)).rows[0].n;
+    return page(200, {
+      title: 'Maintenance',
+      identity,
+      csrf: cookies(request)[CSRF_COOKIE],
+      body: html`<h1>Maintenance & health</h1>
+        <p>Sources: <strong>${sources}</strong></p>
+        ${isAdmin ? html`
+          <h2>Jobs</h2>
+          <table><tr><th>Status</th><th>Count</th></tr>
+            ${jobs.map((j: any) => html`<tr><td>${j.status}</td><td>${j.n}</td></tr>`)}
+          </table>
+          <p>${expired > 0
+            ? html`<span class="badge warn">${expired} expired lease(s)</span> the worker reaps them within 30 s.`
+            : html`<span class="badge ok">no expired leases</span>`}</p>`
+        : html`<p class="muted">Job and lease details require an administrator (audit) role.</p>`}`,
     });
   }));
 

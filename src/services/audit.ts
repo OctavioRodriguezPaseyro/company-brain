@@ -29,6 +29,24 @@ export async function writeAuditEvent(
   );
 }
 
+/**
+ * Checks hash-chain continuity over every event the caller may read.
+ * A broken link means an event was altered or removed outside the triggers.
+ */
+export async function verifyAuditChain(client: PoolClient): Promise<{ events: number; brokenLinks: number }> {
+  const result = await client.query(
+    `SELECT count(*)::int AS events,
+            count(*) FILTER (WHERE rn > 1 AND prev_hash IS DISTINCT FROM last_hash)::int AS broken
+       FROM (
+         SELECT prev_hash,
+                lag(event_hash) OVER (ORDER BY seq) AS last_hash,
+                row_number() OVER (ORDER BY seq) AS rn
+           FROM audit_events
+       ) links`,
+  );
+  return { events: Number(result.rows[0].events), brokenLinks: Number(result.rows[0].broken) };
+}
+
 export async function listAudit(
   client: PoolClient,
   filters: { action?: string; actorId?: string; limit?: number },

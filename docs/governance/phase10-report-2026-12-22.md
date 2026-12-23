@@ -35,8 +35,15 @@
 | `P10-001` | `/ui` routes were behind the API bearer-token hook, so login was unreachable | The hook skips `/ui`; the UI authenticates by session cookie |
 | `P10-002` | The UI sent responses inside the transaction, so a client could see success before commit (or after a failed commit) | Handlers return a rendered response; it is sent only after `withActor` commits |
 
-## 4. Remaining for the full product
+## 4. Follow-up increment (2026-12-23)
 
-Admin (permissions, agents, usage, audit, maintenance), entity management,
-quarantine/release/modify screens, notifications, richer editor, accessibility
-audit, Playwright browser tests, i18n.
+Added the audit history screen (with hash-chain verification over the visible
+slice) and the maintenance/health screen (job states, expired leases, source
+count; job details only for administrator roles). `admin_ui.test.ts` covers both,
+including the non-administrator view.
+
+## 5. Remaining for the full product
+
+Admin (permissions, agents, usage), entity management, quarantine/release/modify
+screens, notifications, richer editor, accessibility audit, Playwright browser
+tests, i18n.

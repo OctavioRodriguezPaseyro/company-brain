@@ -23,6 +23,7 @@
 | `P4-001` | `authenticate_token` only read `api_tokens`, so agent credentials could never authenticate | Migration 010 unions `agent_credentials` (active agent, unexpired, unrevoked) |
 | `P4-002` | No INSERT path for `agents`: the new row is invisible to `can_read_agent()` in its own WITH CHECK | Migration 010 adds a scoped INSERT policy |
 | `P4-003` | `redactForLog` truncated text, so it could not be reused to redact tool output | Split `redactSecrets` (no truncation) from `redactForLog` |
+| `P4-004` | Agents could neither read their own reported conflicts (dedupe) nor their own tool audit events (loop detection) under RLS | Migration 011 adds actor-scoped SELECT policies; the conflict insert policy admits agents with `propose` |
 
 ## 3. Deviations
 
@@ -32,6 +33,8 @@
 
 ## 4. Remaining
 
-P4-3 budgets/rate limits/loop detection/kill switches, P4-4 MCP write tools
-(`propose_knowledge`, `propose_update`, `propose_relationship`, `report_conflict`,
-`request_verification`), and P4-5 once `OQ-004` is decided.
+- `request_verification` tool: needs the verification engine and an insertion
+  path for agent-created jobs; deferred until verification runs exist.
+- P4-5 (OAuth 2.1) once `OQ-004` is decided.
+- Budget counters are reserved per tool call; org-level cost counters and
+  escalation notifications are not implemented yet.

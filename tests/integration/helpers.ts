@@ -322,6 +322,18 @@ export async function createApprovedItem(token: string, options: ProposalOptions
   return proposal.body;
 }
 
+/** Signs into the web UI and returns the session cookie plus CSRF token. */
+export async function uiLogin(token: string): Promise<{ cookie: string; csrf: string }> {
+  const res = await api('POST', '/ui/login', undefined, new URLSearchParams({ token }).toString(), {
+    'content-type': 'application/x-www-form-urlencoded',
+  });
+  if (res.status !== 303) throw new Error(`ui login failed: ${res.status}`);
+  const setCookies = ([] as string[]).concat(res.headers['set-cookie'] ?? []).join('\n');
+  const session = /cb_session=([^;]+)/.exec(setCookies)![1]!;
+  const csrf = /cb_csrf=([^;]+)/.exec(setCookies)![1]!;
+  return { cookie: `cb_session=${session}; cb_csrf=${csrf}`, csrf };
+}
+
 export async function closeAll(): Promise<void> {
   await app.close();
   await admin.end();

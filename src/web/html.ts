@@ -79,7 +79,7 @@ export function layout(options: LayoutOptions): string {
 <body>
 <header>
   <a href="/ui">Company Brain</a>
-  ${options.identity ? html`<nav><a href="/ui/search">Search</a><a href="/ui/review">Review</a></nav>
+  ${options.identity ? html`<nav><a href="/ui/search">Search</a><a href="/ui/review">Review</a><a href="/ui/audit">Audit</a><a href="/ui/maintenance">Maintenance</a></nav>
   <form method="post" action="/ui/logout" class="inline">
     <input type="hidden" name="csrf" value="${options.csrf ?? ''}">
     <button type="submit">Log out</button>
