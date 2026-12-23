@@ -12,9 +12,13 @@ cd "$ROOT"
 
 start=$(date +%s%3N)
 docker exec "$CONTAINER" pg_dump -U postgres -d "$DB" -Fc -f "$DUMP"
+# A dump that cannot even be listed is not a backup: stop before restoring.
+docker exec "$CONTAINER" pg_restore -l "$DUMP" >/dev/null
 docker exec "$CONTAINER" dropdb -U postgres --if-exists "$RESTORE_DB"
 docker exec "$CONTAINER" createdb -U postgres "$RESTORE_DB"
-docker exec "$CONTAINER" pg_restore -U postgres -d "$RESTORE_DB" "$DUMP" 2>/dev/null || true
+# Never mask restore errors: --exit-on-error aborts on the first SQL error and
+# the script fails with it (OPS-011).
+docker exec "$CONTAINER" pg_restore -U postgres -d "$RESTORE_DB" --exit-on-error "$DUMP"
 restored_ms=$(( $(date +%s%3N) - start ))
 echo "dump + restore took ${restored_ms} ms"
 
