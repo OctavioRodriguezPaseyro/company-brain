@@ -18,6 +18,7 @@ q() { docker exec "$CONTAINER" psql -U postgres -d "$DB" -v ON_ERROR_STOP=1 -Atq
 
 export MIGRATION_DATABASE_URL="$ADMIN_URL"
 export DATABASE_URL="$ADMIN_URL"
+export COMPANY_BRAIN_ORG_ID="$ORG"
 (cd "$ROOT" && npm run migrate:up >/dev/null)
 
 # Least-privilege runtime role and grants for this disposable database.
@@ -30,7 +31,6 @@ q "GRANT USAGE ON SCHEMA public TO app_runtime;
    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO app_runtime;
    GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO app_runtime;"
 
-export COMPANY_BRAIN_ORG_ID="$ORG"
 OWNER_TOKEN=$(cd "$ROOT" && BOOTSTRAP_PRINT_TOKEN=1 npm run bootstrap 2>/dev/null | awk -F= '/^TOKEN=/{print $2}')
 
 GLOBAL_WS="aaaaaaaa-1111-4111-8111-111111111111"
