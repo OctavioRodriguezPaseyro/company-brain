@@ -276,6 +276,7 @@ export interface ProposalOptions {
   type?: 'FACT' | 'NOTE' | 'PLAYBOOK' | 'DECISION';
   title?: string;
   content?: string;
+  language?: string;
   evidence?: boolean;
   claims?: boolean;
   alias?: string;
@@ -296,6 +297,7 @@ export async function createProposal(
     type: options.type ?? 'NOTE',
     title: options.title ?? unique('Proposal'),
     content: options.content ?? unique('Content'),
+    language: options.language,
     entityMentions: options.entityMentions ?? [alias],
     validFrom: options.validFrom ?? undefined,
   };

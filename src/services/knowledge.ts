@@ -692,13 +692,14 @@ export async function getKnowledge(client: PoolClient, knowledgeId: string): Pro
     [knowledgeId],
   );
   const evidence = await client.query(
-    `SELECT e.evidence_id, e.source_revision_id, e.locator, e.quote, e.status, s.source_id,
+    `SELECT e.evidence_id, e.source_revision_id, e.locator, e.quote, e.status,
+            e.status = 'ACTIVE' AS authoritative, s.source_id,
             s.title AS source_title, s.url, e.quote_ciphertext, e.wrapped_dek, e.key_id
        FROM knowledge_evidence e
        JOIN knowledge_revisions r ON r.revision_id=e.revision_id
        LEFT JOIN source_revisions sr ON sr.source_revision_id=e.source_revision_id
        LEFT JOIN sources s ON s.source_id=sr.source_id
-      WHERE r.knowledge_id=$1 AND r.status='APPROVED' AND e.status='ACTIVE'`,
+      WHERE r.knowledge_id=$1 AND r.status='APPROVED' AND e.status IN ('ACTIVE','REQUIRES_VERIFICATION')`,
     [knowledgeId],
   );
   for (const evidenceRow of evidence.rows) {
@@ -745,6 +746,17 @@ export interface SearchInput {
 }
 
 const SEARCH_SEPARATOR = /[^\p{L}\p{N}]+/u;
+
+/**
+ * doc_tsv is generated with each document's own language, so the query is
+ * parsed with every supported regconfig and matched against any of them.
+ * 'simple' is the no-stemming fallback for unknown languages.
+ */
+const SEARCH_REGCONFIGS = ['english', 'spanish', 'french', 'german', 'portuguese', 'simple'] as const;
+const SEARCH_QUERY_COLUMNS = SEARCH_REGCONFIGS
+  .map((lang) => `plainto_tsquery('${lang}', $1) AS q_${lang}`).join(', ');
+const SEARCH_MATCH = SEARCH_REGCONFIGS.map((lang) => `r.doc_tsv @@ q.q_${lang}`).join(' OR ');
+const SEARCH_RANK = SEARCH_REGCONFIGS.map((lang) => `ts_rank_cd(r.doc_tsv, q.q_${lang})`).join(', ');
 
 function searchTerms(query: string): string[] {
   return [...new Set(
@@ -814,17 +826,17 @@ export async function search(client: PoolClient, identity: Identity, input: Sear
   const orgId = String(org.rows[0].org);
   const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
   const asOf = input.asOfValid ?? new Date().toISOString();
-  const lang = 'english';
   // The full-text candidate set is materialized first so the GIN index drives
   // the scan; ACL predicates (RLS) then run on candidates only, not on every item.
   const result = await client.query(
-    `WITH fts AS MATERIALIZED (
+    `WITH q AS MATERIALIZED (SELECT ${SEARCH_QUERY_COLUMNS}),
+     fts AS MATERIALIZED (
        SELECT r.revision_id, r.recorded_at,
-              ts_rank_cd(r.doc_tsv, plainto_tsquery($1::regconfig, $2)) AS relevance
-         FROM knowledge_revisions r
-        WHERE r.doc_tsv @@ plainto_tsquery($1::regconfig, $2)
-          AND (r.valid_from IS NULL OR r.valid_from <= $7::timestamptz)
-          AND (r.valid_until IS NULL OR r.valid_until > $7::timestamptz)
+              GREATEST(${SEARCH_RANK}) AS relevance
+         FROM knowledge_revisions r, q
+        WHERE (${SEARCH_MATCH})
+          AND (r.valid_from IS NULL OR r.valid_from <= $6::timestamptz)
+          AND (r.valid_until IS NULL OR r.valid_until > $6::timestamptz)
      )
      SELECT k.knowledge_id, k.type, k.status, k.authority, k.workspace_id,
             r.revision_id, r.title, r.content, r.content_hash, r.language,
@@ -833,13 +845,13 @@ export async function search(client: PoolClient, identity: Identity, input: Sear
        FROM fts
        JOIN knowledge_items k ON k.current_revision_id = fts.revision_id
        JOIN knowledge_revisions r ON r.revision_id = fts.revision_id
-      WHERE k.organization_id=$3
-        AND k.status::text = ANY($4::text[])
-        AND ($5::uuid IS NULL OR k.workspace_id=$5::uuid)
-        AND ($6::text[] IS NULL OR k.type::text = ANY($6::text[]))
+      WHERE k.organization_id=$2
+        AND k.status::text = ANY($3::text[])
+        AND ($4::uuid IS NULL OR k.workspace_id=$4::uuid)
+        AND ($5::text[] IS NULL OR k.type::text = ANY($5::text[]))
       ORDER BY fts.relevance DESC, fts.recorded_at DESC
-      LIMIT $8`,
-    [lang, input.query, orgId, input.statuses ?? ['APPROVED', 'STALE'], input.workspaceId ?? null,
+      LIMIT $7`,
+    [input.query, orgId, input.statuses ?? ['APPROVED', 'STALE'], input.workspaceId ?? null,
      input.types ?? null, asOf, limit],
   );
   const personal = await personalPlaintextMatches(
@@ -862,11 +874,12 @@ export async function search(client: PoolClient, identity: Identity, input: Sear
   );
   const results = merged.slice(0, limit);
   const evidence = await client.query(
-    `SELECT e.revision_id, e.source_revision_id, e.locator, e.quote, e.status, s.title AS source_title
+    `SELECT e.revision_id, e.source_revision_id, e.locator, e.quote, e.status,
+            e.status = 'ACTIVE' AS authoritative, s.title AS source_title
        FROM knowledge_evidence e
        JOIN source_revisions sr ON sr.source_revision_id=e.source_revision_id
        JOIN sources s ON s.source_id=sr.source_id
-      WHERE e.revision_id = ANY($1::uuid[]) AND e.status='ACTIVE'`,
+      WHERE e.revision_id = ANY($1::uuid[]) AND e.status IN ('ACTIVE','REQUIRES_VERIFICATION')`,
     [results.map((row) => row.revision_id)],
   );
   const byRevision = new Map<string, unknown[]>();

@@ -66,4 +66,29 @@ describe('AC-10 lexical search is ACL-filtered and returns provenance', () => {
     const asOf = await api('GET', `/v1/knowledge?query=${encodeURIComponent(term)}&asOfValid=${encodeURIComponent(later)}`, OWNER_TOKEN);
     expect(asOf.body.results.map((r: any) => r.knowledge_id)).toContain(item.knowledgeId);
   });
+
+  it('matches documents in their own language, not just english', async () => {
+    const item = await createApprovedItem(OWNER_TOKEN, {
+      type: 'NOTE', language: 'es', title: unique('Aviso'), content: 'políticas de reembolso', claims: false,
+      entityMentions: [],
+    });
+    const res = await api('GET', `/v1/knowledge?query=${encodeURIComponent('políticas')}`, OWNER_TOKEN);
+    expect(res.body.results.map((r: any) => r.knowledge_id)).toContain(item.knowledgeId);
+  });
+
+  it('returns REQUIRES_VERIFICATION evidence flagged instead of hiding it', async () => {
+    const term = unique('FlaggedEvidence');
+    const item = await createApprovedItem(OWNER_TOKEN, { title: term, content: `${term} body` });
+    await admin.query(`UPDATE knowledge_evidence SET status='REQUIRES_VERIFICATION' WHERE revision_id=$1`, [item.revisionId]);
+
+    const res = await api('GET', `/v1/knowledge?query=${encodeURIComponent(term)}`, OWNER_TOKEN);
+    const hit = res.body.results.find((r: any) => r.knowledge_id === item.knowledgeId);
+    expect(hit.evidence).toHaveLength(1);
+    expect(hit.evidence[0].status).toBe('REQUIRES_VERIFICATION');
+    expect(hit.evidence[0].authoritative).toBe(false);
+
+    const detail = await api('GET', `/v1/knowledge/${item.knowledgeId}`, OWNER_TOKEN);
+    expect(detail.body.evidence[0].status).toBe('REQUIRES_VERIFICATION');
+    expect(detail.body.evidence[0].authoritative).toBe(false);
+  });
 });
