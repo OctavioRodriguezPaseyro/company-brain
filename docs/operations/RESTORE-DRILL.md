@@ -37,9 +37,29 @@ database is tiny. The 2.9 s figure is a floor and a regression signal, not an
 RTO estimate. True PITR (WAL archive + point-in-time replay, e.g. pgBackRest)
 is still Phase 8 work; this drill is logical backup/restore.
 
+## Point-in-time recovery drill (2026-12-23)
+
+`scripts/pitr-drill.sh` runs a real PITR drill on a throwaway container:
+enables WAL archiving, takes a `pg_basebackup`, records a recovery target, makes
+a change that must not survive, restores the base backup on a second port and
+replays WAL to the target.
+
+Latest run:
+
+```
+recovered rows: before=1 bad=0 (target 2026-12-23 15:19:54)
+PITR DRILL PASSED (measured recovery: 4267 ms)
+```
+
+This proves the archive stream is usable for point-in-time recovery and gives a
+measured recovery time for a tiny database. It does not prove the 4 h RTO for a
+production data volume, and it uses a filesystem archive rather than object
+storage with encryption - a deployment concern for Phase 8.
+
 ## Reproduce
 
 ```sh
 bash scripts/prepare-test-db.sh   # any current test database
 bash scripts/restore-drill.sh
+bash scripts/pitr-drill.sh        # needs Docker + the pgvector image
 ```

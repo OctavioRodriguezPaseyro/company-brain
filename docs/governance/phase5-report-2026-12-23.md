@@ -25,8 +25,8 @@ restore drill remain.
 
 ## 3. Remaining
 
-- Encrypt-on-write for personal content (revisions, evidence) with wrapped DEKs; the
-  read path must decrypt for the owner. This is the core of P5-2 and the main risk.
 - Real KMS adapter and key inventory; the local stub cannot prove crypto-shredding.
 - T-069 restore drill proving erased content cannot return; two-person key control.
+- Revisions of sealed content (currently refused) and search over sealed content
+  (title remains plaintext by schema; the vector is built from the tombstone).
 - Embedding/derived-artifact erasure once Phase 7 stores vectors (RLS already scopes them).
