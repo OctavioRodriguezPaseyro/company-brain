@@ -119,14 +119,14 @@ export async function requestVerification(
   const jobs: { knowledgeId: string; jobId: string; created: boolean }[] = [];
   for (const knowledgeId of input.knowledgeIds) {
     const item = await client.query(
-      `SELECT knowledge_id, current_revision_id FROM knowledge_items WHERE knowledge_id=$1`,
+      `SELECT knowledge_id, current_revision_id, workspace_id FROM knowledge_items WHERE knowledge_id=$1`,
       [knowledgeId],
     );
     const row = item.rows[0];
     if (!row) fail('NOT_FOUND', 'knowledge item not found');
     if (!row.current_revision_id) fail('CONFLICT', 'item has no approved revision');
     const job = await enqueueJob(client, identity, 'verify_revision', {
-      revisionId: row.current_revision_id, knowledgeId, reason: input.reason,
+      revisionId: row.current_revision_id, knowledgeId, workspaceId: row.workspace_id, reason: input.reason,
     }, { idempotencyKey: `verify:${idemKey}:${knowledgeId}` });
     jobs.push({ knowledgeId, ...job });
   }

@@ -187,6 +187,14 @@ export async function processNextJob(
   const job = await claimJob(client, identity, workerId, [...handlers.keys()]);
   if (!job) return false;
   const handler = handlers.get(job.kind)!;
+  // SERVICE identities reach a PERSONAL workspace only through the job's own
+  // workspace scope (CB-17). The payload is built by the enqueuer from a row it
+  // already read, never from client input.
+  const jobWorkspace = job.payload.workspaceId;
+  if (typeof jobWorkspace === 'string'
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(jobWorkspace)) {
+    await client.query(`SELECT set_config('app.workspace_id',$1,true)`, [jobWorkspace]);
+  }
   await client.query('SAVEPOINT job_run');
   try {
     await handler(client, identity, job);

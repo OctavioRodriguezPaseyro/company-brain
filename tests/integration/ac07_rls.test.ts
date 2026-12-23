@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   GLOBAL_WS, MEMBER_TOKEN, OTHER_ORG_ID, OTHER_TOKEN, OWNER_TOKEN, PERSONAL_WS, REVIEWER_TOKEN,
-  addWorkspaceMember, api, asRuntime, contextFor, createApprovedItem, createProposal,
-  createWorkspace, unique,
+  addWorkspaceMember, api, asRuntime, contextFor, createApprovedItem, createEntity, createProposal,
+  createSource, createWorkspace, unique,
 } from './helpers.js';
 
 describe('AC-7 tenant, workspace and personal isolation', () => {
@@ -75,6 +75,40 @@ describe('AC-7 tenant, workspace and personal isolation', () => {
     const foreign = await createWorkspace({ orgId: OTHER_ORG_ID, kind: 'GLOBAL', name: 'Foreign Global 2' });
     const own = await api('GET', '/v1/workspaces', OWNER_TOKEN);
     expect(own.body.map((w: any) => w.workspace_id)).not.toContain(foreign);
+  });
+
+  it('confines SERVICE to a personal workspace only through the job workspace scope', async () => {
+    const personalSource = await createSource(MEMBER_TOKEN, PERSONAL_WS);
+    const personalEntity = await createEntity(MEMBER_TOKEN, PERSONAL_WS);
+    const service = {
+      ...(await contextFor(MEMBER_TOKEN)),
+      actorType: 'SERVICE',
+      actorId: '00000000-0000-4000-8000-0000000000a1',
+      workspaceId: null,
+    };
+    const visible = async (workspaceId?: string) => asRuntime({ ...service, workspaceId }, async (client) => ({
+      sources: (await client.query('SELECT count(*)::int AS n FROM sources WHERE source_id=$1', [personalSource.sourceId])).rows[0].n,
+      entities: (await client.query('SELECT count(*)::int AS n FROM entities WHERE entity_id=$1', [personalEntity.entityId])).rows[0].n,
+    }));
+
+    expect(await visible()).toEqual({ sources: 0, entities: 0 });
+    expect(await visible(PERSONAL_WS)).toEqual({ sources: 1, entities: 1 });
+  });
+
+  it('scopes source revisions and entity aliases to their readable parent', async () => {
+    const personalSource = await createSource(MEMBER_TOKEN, PERSONAL_WS);
+    const personalEntity = await createEntity(MEMBER_TOKEN, PERSONAL_WS);
+    const counts = async (context: any) => asRuntime(context, async (client) => ({
+      revisions: (await client.query('SELECT count(*)::int AS n FROM source_revisions WHERE source_id=$1', [personalSource.sourceId])).rows[0].n,
+      aliases: (await client.query('SELECT count(*)::int AS n FROM entity_aliases WHERE entity_id=$1', [personalEntity.entityId])).rows[0].n,
+    }));
+
+    const reviewer = await contextFor(REVIEWER_TOKEN);
+    expect(await counts(reviewer)).toEqual({ revisions: 0, aliases: 0 });
+    expect(await counts(await contextFor(MEMBER_TOKEN))).toEqual({ revisions: 1, aliases: 1 });
+
+    const service = { ...reviewer, actorType: 'SERVICE', actorId: '00000000-0000-4000-8000-0000000000a1', workspaceId: null };
+    expect(await counts(service)).toEqual({ revisions: 0, aliases: 0 });
   });
 });
 

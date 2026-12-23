@@ -85,7 +85,7 @@ export async function requestSourceRefresh(
 
   const bucket = Math.floor(Date.now() / 60_000);
   const queued = await enqueueJob(client, identity, 'process_source', {
-    sourceId, mode: 'web', seedUrls: row.url ? [row.url] : undefined,
+    sourceId, workspaceId: row.workspace_id, mode: 'web', seedUrls: row.url ? [row.url] : undefined,
   }, { idempotencyKey: `source_refresh:${sourceId}:${bucket}` });
   return { ...queued, sourceId };
 }
