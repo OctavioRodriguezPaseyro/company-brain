@@ -173,7 +173,24 @@ export function buildApp(databaseUrl: string, options: AppOptions = {}): Fastify
     return result.value;
   }
 
-  app.get('/health', async () => ({ status: 'ok', phase: 1 }));
+  app.get('/health', async (_request, reply) => {
+    let client: PoolClient | undefined;
+    try {
+      // Liveness includes the dependency the API cannot work without; the
+      // transaction-scoped timeout keeps a hung database from hanging the probe.
+      client = await pool.connect();
+      await client.query('BEGIN');
+      await client.query(`SET LOCAL statement_timeout = '2s'`);
+      await client.query('SELECT 1');
+      await client.query('ROLLBACK');
+      return { status: 'ok', phase: 1 };
+    } catch {
+      await client?.query('ROLLBACK').catch(() => {});
+      return reply.code(503).send({ status: 'unavailable', phase: 1 });
+    } finally {
+      client?.release();
+    }
+  });
 
   guarded('get', '/v1/workspaces', async (client) => {
     const result = await client.query(
