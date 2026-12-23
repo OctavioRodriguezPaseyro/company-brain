@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { GLOBAL_WS, OWNER_TOKEN, admin, api, createEntity, unique } from './helpers.js';
+import {
+  GLOBAL_WS, MEMBER_TOKEN, OWNER_TOKEN, PERSONAL_WS, REVIEWER_TOKEN, admin, api, createEntity, unique,
+} from './helpers.js';
 
 describe('entity resolution stage (Phase 2 S7, 02 §5.5)', () => {
   it('canonicalizes aliases: case, surrounding and internal whitespace', async () => {
@@ -45,5 +47,37 @@ describe('entity resolution stage (Phase 2 S7, 02 §5.5)', () => {
       [alias],
     );
     expect(new Set(candidates.rows.map((r) => r.candidate_entity_id))).toEqual(new Set([a.entityId, b.entityId]));
+  });
+
+  it('does not resolve entities in workspaces the caller cannot read', async () => {
+    const alias = unique('Hidden Alias');
+    // The member's personal workspace is private: nobody else can read it.
+    const hidden = await createEntity(MEMBER_TOKEN, PERSONAL_WS, alias);
+
+    const res = await api('POST', '/v1/entities/resolve', REVIEWER_TOKEN, { alias });
+    expect(res.body.resolution).toBe('UNRESOLVED');
+    expect(JSON.stringify(res.body)).not.toContain(hidden.entityId);
+  });
+
+  it('resolves to the readable entity when the alias also exists in an unreadable workspace', async () => {
+    const alias = unique('Mixed Alias');
+    const shared = await createEntity(OWNER_TOKEN, GLOBAL_WS, alias);
+    await createEntity(MEMBER_TOKEN, PERSONAL_WS, alias);
+
+    const res = await api('POST', '/v1/entities/resolve', REVIEWER_TOKEN, { alias });
+    expect(res.body.resolution).toBe(`RESOLVED:${shared.entityId}`);
+  });
+
+  it('does not record unresolved aliases for actors without curate', async () => {
+    const alias = unique('Unrecorded Alias');
+    const key = (await admin.query(
+      `SELECT encode(digest(convert_to(canonical_alias($1),'UTF8'),'sha256'),'hex') AS hash`, [alias],
+    )).rows[0].hash;
+
+    const res = await api('POST', '/v1/entities/resolve', MEMBER_TOKEN, { alias });
+    expect(res.body.resolution).toBe('UNRESOLVED');
+
+    const row = await admin.query('SELECT 1 FROM unresolved_aliases WHERE alias_hash=$1', [key]);
+    expect(row.rows).toHaveLength(0);
   });
 });
