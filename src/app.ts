@@ -100,7 +100,22 @@ const searchSchema = z.object({
 });
 
 export function buildApp(databaseUrl: string): FastifyInstance {
-  const app = Fastify({ logger: false, bodyLimit: 2 * 1024 * 1024 });
+  const app = Fastify({
+    // Structured JSON logs outside tests; credential-bearing fields are never logged (SEC-023).
+    logger: process.env.NODE_ENV === 'test'
+      ? false
+      : {
+          level: process.env.LOG_LEVEL ?? 'info',
+          redact: {
+            paths: [
+              'req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]',
+              'req.headers["x-api-key"]',
+            ],
+            censor: '[REDACTED]',
+          },
+        },
+    bodyLimit: 2 * 1024 * 1024,
+  });
   const pool: Pool = getPool(databaseUrl);
 
   app.addHook('preHandler', async (request) => {
