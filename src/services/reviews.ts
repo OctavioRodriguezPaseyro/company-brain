@@ -81,7 +81,10 @@ export async function approve(
   if (!await permission(client, 'approve', String(row.workspace_id))) fail('FORBIDDEN', 'approve permission required');
   if (row.revision_status !== 'PENDING_REVIEW') fail('STALE_REVISION', 'revision is not pending review');
 
-  const self = await client.query('SELECT self_approval_allowed($1) AS allowed', [row.organization_id]);
+  const self = await client.query(
+    'SELECT self_approval_allowed_for_workspace($1,$2) AS allowed',
+    [row.organization_id, row.workspace_id],
+  );
   if (String(row.created_by_id) === identity.actorId && !Boolean(self.rows[0]?.allowed)) {
     await writeAuditEvent(client, identity, { action: 'approval.self_denied', targetType: 'KNOWLEDGE', targetId: String(row.target_id) });
     fail('FORBIDDEN', 'self approval is not permitted');

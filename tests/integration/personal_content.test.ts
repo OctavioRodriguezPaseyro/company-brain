@@ -4,7 +4,8 @@ import { getKnowledge } from '../../src/services/knowledge.js';
 import { ensureUserKey } from '../../src/services/user-keys.js';
 import {
   MEMBER_TOKEN, ORG_ID, OWNER_TOKEN, PERSONAL_WS, REVIEWER_TOKEN,
-  addWorkspaceMember, admin, api, asCommitted, createProposal, createWorkspace, openActor, seedActor,
+  addWorkspaceMember, admin, api, asCommitted, createProposal, createWorkspace, findTaskFor, openActor,
+  seedActor, unique,
 } from './helpers.js';
 
 /** Fixture: approves a revision directly (personal review cannot be done by another actor). */
@@ -109,5 +110,50 @@ describe('personal content encryption (Phase 5 core)', () => {
     const readable = await api('GET', `/v1/knowledge/${company.body.knowledgeId}`, OWNER_TOKEN);
     expect(readable.status).toBe(200);
     expect(readable.body.revision.content).toBe('company still readable');
+  });
+});
+
+describe('personal content lifecycle (CB-10)', () => {
+  it('lets the personal workspace owner approve their own note', async () => {
+    const proposal = await createProposal(MEMBER_TOKEN, { workspaceId: PERSONAL_WS, type: 'NOTE' });
+    expect(proposal.status).toBe(202);
+    const task = await findTaskFor(proposal.body.knowledgeId, MEMBER_TOKEN);
+    expect(task).toBeTruthy();
+
+    const approval = await api('POST', `/v1/review-tasks/${task.review_task_id}/approve`, MEMBER_TOKEN, {
+      expectedCurrentRevisionId: null,
+    });
+    expect(approval.status).toBe(200);
+
+    const got = await api('GET', `/v1/knowledge/${proposal.body.knowledgeId}`, MEMBER_TOKEN);
+    expect(got.status).toBe(200);
+    expect(got.body.status).toBe('APPROVED');
+    expect(got.body.revision.contentState).toBe('SEALED');
+    // Still private: no other actor can read it.
+    expect((await api('GET', `/v1/knowledge/${proposal.body.knowledgeId}`, REVIEWER_TOKEN)).status).toBe(404);
+  });
+
+  it('finds approved personal content by its sealed body for the owner only', async () => {
+    const marker = unique('SealedBody');
+    const proposal = await createProposal(MEMBER_TOKEN, {
+      workspaceId: PERSONAL_WS, type: 'NOTE', title: unique('Personal Search'), content: `secret ${marker}`,
+    });
+
+    const before = await api('GET', `/v1/knowledge?query=${encodeURIComponent(marker)}`, MEMBER_TOKEN);
+    expect(before.body.results).toEqual([]);
+
+    const task = await findTaskFor(proposal.body.knowledgeId, MEMBER_TOKEN);
+    const approval = await api('POST', `/v1/review-tasks/${task.review_task_id}/approve`, MEMBER_TOKEN, {
+      expectedCurrentRevisionId: null,
+    });
+    expect(approval.status).toBe(200);
+
+    const owner = await api('GET', `/v1/knowledge?query=${encodeURIComponent(marker)}`, MEMBER_TOKEN);
+    const hit = owner.body.results.find((r: any) => r.knowledge_id === proposal.body.knowledgeId);
+    expect(hit).toBeTruthy();
+    expect(hit.content).toBe(`secret ${marker}`);
+
+    const other = await api('GET', `/v1/knowledge?query=${encodeURIComponent(marker)}`, REVIEWER_TOKEN);
+    expect(other.body.results).toEqual([]);
   });
 });

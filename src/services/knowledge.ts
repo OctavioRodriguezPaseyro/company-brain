@@ -738,6 +738,70 @@ export interface SearchInput {
   limit?: number;
 }
 
+const SEARCH_SEPARATOR = /[^\p{L}\p{N}]+/u;
+
+function searchTerms(query: string): string[] {
+  return [...new Set(
+    query.toLowerCase().normalize('NFC').split(SEARCH_SEPARATOR).filter((term) => term.length > 0),
+  )];
+}
+
+/**
+ * Personal content is sealed at rest, so its generated doc_tsv only indexes the
+ * title and the tombstone marker. For the owner -- the only actor RLS lets read
+ * those rows -- decrypt the candidate revisions and match the query against the
+ * plaintext in memory. Ciphertext columns never leave this function.
+ */
+async function personalPlaintextMatches(
+  client: PoolClient,
+  input: SearchInput,
+  statuses: string[],
+  asOf: string,
+  orgId: string,
+): Promise<Map<string, Record<string, any>>> {
+  const rows = await client.query(
+    `SELECT k.knowledge_id, k.type, k.status, k.authority, k.workspace_id,
+            r.revision_id, r.title, r.content, r.structured, r.language, r.content_hash,
+            r.verification_state, r.last_verified_at, r.valid_from, r.valid_until, r.recorded_at,
+            r.content_ciphertext, r.structured_ciphertext, r.wrapped_dek, r.key_id
+       FROM knowledge_items k
+       JOIN knowledge_revisions r ON r.revision_id = k.current_revision_id
+      WHERE k.organization_id = $1
+        AND k.status::text = ANY($2::text[])
+        AND ($3::uuid IS NULL OR k.workspace_id = $3::uuid)
+        AND ($4::text[] IS NULL OR k.type::text = ANY($4::text[]))
+        AND (r.valid_from IS NULL OR r.valid_from <= $5::timestamptz)
+        AND (r.valid_until IS NULL OR r.valid_until > $5::timestamptz)
+        AND is_personal_workspace(k.workspace_id)`,
+    [orgId, statuses, input.workspaceId ?? null, input.types ?? null, asOf],
+  );
+  const terms = searchTerms(input.query);
+  const matches = new Map<string, Record<string, any>>();
+  for (const row of rows.rows) {
+    const opened = await openSealed(client, row, {
+      content: row.content_ciphertext,
+      structured: row.structured_ciphertext,
+    });
+    const content = opened.state === 'PLAIN' ? String(row.content ?? '') : (opened.values.content ?? '');
+    const structured = opened.state === 'PLAIN'
+      ? (row.structured === null ? '' : JSON.stringify(row.structured))
+      : (opened.values.structured ?? '');
+    const haystack = `${row.title} ${content} ${structured}`.toLowerCase().normalize('NFC');
+    if (!terms.every((term) => haystack.includes(term))) continue;
+    delete row.content_ciphertext;
+    delete row.structured_ciphertext;
+    delete row.wrapped_dek;
+    delete row.key_id;
+    matches.set(String(row.revision_id), {
+      ...row,
+      content,
+      structured: structured ? JSON.parse(structured) : null,
+      relevance: terms.filter((term) => haystack.includes(term)).length / terms.length,
+    });
+  }
+  return matches;
+}
+
 export async function search(client: PoolClient, identity: Identity, input: SearchInput): Promise<unknown> {
   await primeAclCache(client);
   const org = await client.query('SELECT current_org_id() AS org');
@@ -772,7 +836,25 @@ export async function search(client: PoolClient, identity: Identity, input: Sear
     [lang, input.query, orgId, input.statuses ?? ['APPROVED', 'STALE'], input.workspaceId ?? null,
      input.types ?? null, asOf, limit],
   );
-  const results = result.rows;
+  const personal = await personalPlaintextMatches(
+    client, input, input.statuses ?? ['APPROVED', 'STALE'], asOf, orgId,
+  );
+  const merged: Record<string, any>[] = [];
+  const seen = new Set<string>();
+  for (const row of result.rows) {
+    const revisionId = String(row.revision_id);
+    const decrypted = personal.get(revisionId);
+    merged.push(decrypted ? { ...row, content: decrypted.content, structured: decrypted.structured } : row);
+    seen.add(revisionId);
+  }
+  merged.push(
+    ...[...personal.entries()]
+      .filter(([revisionId]) => !seen.has(revisionId))
+      .map(([, row]) => row)
+      .sort((a, b) => (b.relevance - a.relevance)
+        || (new Date(b.recorded_at).getTime() - new Date(a.recorded_at).getTime())),
+  );
+  const results = merged.slice(0, limit);
   const evidence = await client.query(
     `SELECT e.revision_id, e.source_revision_id, e.locator, e.quote, e.status, s.title AS source_title
        FROM knowledge_evidence e

@@ -23,6 +23,7 @@ describe('AC-1 migrations apply cleanly to a fresh PostgreSQL database', () => {
       '1700000000015_agent_auth_state',
       '1700000000016_evidence_immutability',
       '1700000000017_alias_resolution_scope',
+      '1700000000018_personal_self_approval',
     ]);
   });
 
