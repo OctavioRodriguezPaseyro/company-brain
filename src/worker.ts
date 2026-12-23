@@ -38,15 +38,20 @@ const shutdownTelemetry = await startTelemetry();
 let lastReap = 0;
 console.log(`worker ${workerId} started (org ${config.organizationId})`);
 while (!stopping) {
-  const worked = await withActor(pool, identity(), async (client) => {
-    if (await processNextJob(client, identity(), workerId, handlers)) return true;
+  try {
+    // Lease reaping runs on its own clock, even with a continuous backlog.
     if (Date.now() - lastReap > reapEveryMs) {
       lastReap = Date.now();
-      await reapExpiredLeases(client, identity());
+      await withActor(pool, identity(), (client) => reapExpiredLeases(client, identity()));
     }
-    return false;
-  });
-  if (!worked) await new Promise((resolve) => setTimeout(resolve, pollMs));
+    const worked = await withActor(pool, identity(), (client) =>
+      processNextJob(client, identity(), workerId, handlers));
+    if (!worked) await new Promise((resolve) => setTimeout(resolve, pollMs));
+  } catch (error) {
+    // A transient database error must not kill the worker.
+    console.error('worker iteration failed:', (error as Error).message);
+    await new Promise((resolve) => setTimeout(resolve, Math.min(30_000, pollMs * 5)));
+  }
 }
 await closePool();
 await shutdownTelemetry();

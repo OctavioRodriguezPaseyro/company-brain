@@ -25,6 +25,7 @@ beforeAll(async () => {
       case '/js-only': res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<html><body><div id="app"></div><script>render()</script></body></html>');
       case '/gone': res.writeHead(410); return res.end('gone');
       case '/redirect': res.writeHead(302, { location: '/target?utm_source=tracking' }); return res.end();
+      case '/redirect-out': res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data' }); return res.end();
       case '/target': return html('Redirect target content.');
       default: res.writeHead(404); return res.end('not found');
     }
@@ -84,6 +85,18 @@ describe('website connector and crawler (Phase 2 S10)', () => {
     const connector = new WebConnector({ seedUrls: [`${origin}/js-only`], allowedHosts: [host], maxDepth: 0 });
     const ref = { externalRef: `${origin}/js-only`, kind: 'WEB' as const, locator: `${origin}/js-only` };
     await expect(connector.fetch(ctx(), ref)).rejects.toBeInstanceOf(ConnectorFailure);
+    await expect(connector.fetch(ctx(), ref)).rejects.toMatchObject({ code: 'INVALID_CONTENT' });
+  });
+
+  it('refuses a redirect to a host outside the allowlist (no SSRF)', async () => {
+    const connector = new WebConnector({ seedUrls: [`${origin}/`], allowedHosts: [host] });
+    const ref = { externalRef: `${origin}/redirect-out`, kind: 'WEB' as const, locator: `${origin}/redirect-out` };
+    await expect(connector.fetch(ctx(), ref)).rejects.toMatchObject({ code: 'INVALID_CONTENT' });
+  });
+
+  it('caps the response size', async () => {
+    const connector = new WebConnector({ seedUrls: [], allowedHosts: [host], maxResponseBytes: 50 });
+    const ref = { externalRef: `${origin}/page-b`, kind: 'WEB' as const, locator: `${origin}/page-b` };
     await expect(connector.fetch(ctx(), ref)).rejects.toMatchObject({ code: 'INVALID_CONTENT' });
   });
 

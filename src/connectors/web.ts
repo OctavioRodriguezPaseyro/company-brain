@@ -11,6 +11,36 @@ export interface WebConnectorOptions {
   maxDepth?: number;
   maxPages?: number;
   userAgent?: string;
+  /** Hard cap for one HTTP response body (SSRF/data-exhaustion guard). */
+  maxResponseBytes?: number;
+}
+
+const MAX_REDIRECTS = 5;
+const PRIVATE_IPV4 = /^(10\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|0\.)/;
+
+/** Reads a response body with a hard byte cap instead of buffering it all. */
+async function readCapped(res: Response, maxBytes: number): Promise<Uint8Array> {
+  const declared = Number(res.headers.get('content-length') ?? 0);
+  if (declared > maxBytes) throw new ConnectorFailure('INVALID_CONTENT', 'response too large');
+  const reader = res.body?.getReader();
+  if (!reader) {
+    const buffer = new Uint8Array(await res.arrayBuffer());
+    if (buffer.byteLength > maxBytes) throw new ConnectorFailure('INVALID_CONTENT', 'response too large');
+    return buffer;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new ConnectorFailure('INVALID_CONTENT', 'response too large');
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
 }
 
 interface FetchedPage {
@@ -169,6 +199,17 @@ export class WebConnector implements Connector {
     return this.options.allowedHosts.includes(new URL(url).host);
   }
 
+  /** Re-checked on every redirect hop and before every request (audit CB-03). */
+  private assertAllowed(url: string): void {
+    const parsed = new URL(url);
+    if (!this.options.allowedHosts.includes(parsed.host)) {
+      throw new ConnectorFailure('INVALID_CONTENT', 'host is not allowlisted');
+    }
+    if (PRIVATE_IPV4.test(parsed.hostname) && !this.options.allowedHosts.includes(parsed.host)) {
+      throw new ConnectorFailure('INVALID_CONTENT', 'private address is not allowlisted');
+    }
+  }
+
   private async loadRobots(originUrl: string): Promise<void> {
     const origin = new URL(originUrl).origin;
     const host = new URL(origin).host;
@@ -211,16 +252,26 @@ export class WebConnector implements Connector {
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     this.lastRequest.set(host, Date.now());
 
-    let res: Response;
-    try {
-      res = await fetch(key, {
-        redirect: 'follow',
-        signal: AbortSignal.timeout(ctx.timeoutMs),
-        headers: { 'user-agent': this.options.userAgent ?? 'CompanyBrain/0.1' },
-      });
-    } catch (error) {
-      const name = (error as Error).name;
-      throw new ConnectorFailure(name === 'TimeoutError' || name === 'AbortError' ? 'TIMEOUT' : 'NOT_FOUND', 'fetch failed');
+    // Redirects are followed manually: every hop must stay allowlisted.
+    let res!: Response;
+    let current = key;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      this.assertAllowed(current);
+      try {
+        res = await fetch(current, {
+          redirect: 'manual',
+          signal: AbortSignal.timeout(ctx.timeoutMs),
+          headers: { 'user-agent': this.options.userAgent ?? 'CompanyBrain/0.1' },
+        });
+      } catch (error) {
+        const name = (error as Error).name;
+        throw new ConnectorFailure(name === 'TimeoutError' || name === 'AbortError' ? 'TIMEOUT' : 'NOT_FOUND', 'fetch failed');
+      }
+      if (res.status < 300 || res.status >= 400) break;
+      const location = res.headers.get('location');
+      if (!location) throw new ConnectorFailure('INVALID_CONTENT', 'redirect without location');
+      current = canonicalUrl(location, current);
+      if (hop === MAX_REDIRECTS) throw new ConnectorFailure('INVALID_CONTENT', 'too many redirects');
     }
     if (res.status === 404) throw new ConnectorFailure('NOT_FOUND', 'page not found');
     if (res.status === 410) throw new ConnectorFailure('GONE', 'page gone');
@@ -229,8 +280,8 @@ export class WebConnector implements Connector {
     if (!res.ok) throw new ConnectorFailure('INVALID_CONTENT', `unexpected status ${res.status}`);
 
     const page: FetchedPage = {
-      finalUrl: canonicalUrl(res.url),
-      bytes: new Uint8Array(await res.arrayBuffer()),
+      finalUrl: canonicalUrl(current),
+      bytes: await readCapped(res, this.options.maxResponseBytes ?? 10 * 1024 * 1024),
       mimeType: (res.headers.get('content-type') ?? 'text/html').split(';')[0]!.trim(),
       status: res.status,
     };
