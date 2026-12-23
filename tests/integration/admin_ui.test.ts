@@ -16,6 +16,14 @@ describe('admin screens (Phase 10)', () => {
     expect(res.body).not.toContain('chain broken');
   });
 
+  it('does not report a broken chain to non-audit users', async () => {
+    const session = await uiLogin(MEMBER_TOKEN);
+    const res = await api('GET', '/ui/audit', undefined, undefined, { cookie: session.cookie });
+    expect(res.status).toBe(200);
+    expect(res.body).not.toContain('chain broken');
+    expect(res.body).toContain('your own events only');
+  });
+
   it('shows job health to administrators', async () => {
     const session = await uiLogin(OWNER_TOKEN);
     const res = await api('GET', '/ui/maintenance', undefined, undefined, { cookie: session.cookie });

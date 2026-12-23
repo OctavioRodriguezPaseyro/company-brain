@@ -395,17 +395,21 @@ export function registerWebUi(app: FastifyInstance, pool: Pool): void {
   }));
 
   app.get('/ui/audit', authed(async (identity, request, _reply, client) => {
-    const chain = await verifyAuditChain(client);
+    const mayAudit = await client.query(`SELECT has_permission('audit', NULL) AS allowed`);
+    // Verifying the chain over a RLS-filtered slice would report false breaks.
+    const chain = mayAudit.rows[0]?.allowed ? await verifyAuditChain(client) : null;
     const events = await listAudit(client, { limit: 100 }) as any[];
     return page(200, {
       title: 'Audit',
       identity,
       csrf: cookies(request)[CSRF_COOKIE],
       body: html`<h1>Audit history</h1>
-        <p>${chain.brokenLinks === 0
-          ? html`<span class="badge ok">chain verified</span>`
-          : html`<span class="badge danger">chain broken (${chain.brokenLinks})</span>`}
-          <small class="muted">${chain.events} event(s) visible to you; showing the latest ${events.length}.</small></p>
+        <p>${chain
+          ? (chain.brokenLinks === 0
+            ? html`<span class="badge ok">chain verified</span>`
+            : html`<span class="badge danger">chain broken (${chain.brokenLinks})</span>`)
+          : html`<span class="badge muted">your own events only</span>`}
+          <small class="muted">${chain ? `${chain.events} event(s) visible to you` : 'chain verification requires an administrator role'}; showing the latest ${events.length}.</small></p>
         <table>
           <tr><th>Seq</th><th>When</th><th>Actor</th><th>Action</th><th>Target</th><th>Event hash</th></tr>
           ${events.map((e: any) => html`<tr>

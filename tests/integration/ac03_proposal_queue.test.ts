@@ -47,6 +47,17 @@ describe('AC-3 a contributor can create a proposal with evidence and see it queu
     expect(res.status).toBe(422);
   });
 
+  it('denies source and entity writes to a read-only member', async () => {
+    const source = await api('POST', '/v1/sources', MEMBER_TOKEN, {
+      workspaceId: GLOBAL_WS, title: 'denied', content: 'x',
+    });
+    expect(source.status).toBe(403);
+    const entity = await api('POST', '/v1/entities', MEMBER_TOKEN, {
+      workspaceId: GLOBAL_WS, type: 'CONCEPT', canonicalName: unique('Denied'),
+    });
+    expect(entity.status).toBe(403);
+  });
+
   it('denies proposal creation to a plain org member without propose permission', async () => {
     const source = await createSource(OWNER_TOKEN, GLOBAL_WS);
     const res = await api('POST', '/v1/knowledge/proposals', MEMBER_TOKEN, {

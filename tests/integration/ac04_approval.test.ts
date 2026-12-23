@@ -65,6 +65,14 @@ describe('AC-5 stale or tampered approvals are refused', () => {
     expect(second.body.error.code).toBe('CONFLICT');
   });
 
+  it('refuses a second reject decision with CONFLICT', async () => {
+    const proposal = await createProposal(OWNER_TOKEN, { type: 'NOTE' });
+    const task = await findTaskFor(proposal.body.knowledgeId);
+    expect((await api('POST', `/v1/review-tasks/${task.review_task_id}/reject`, REVIEWER_TOKEN, { rationale: 'first' })).status).toBe(200);
+    const second = await api('POST', `/v1/review-tasks/${task.review_task_id}/reject`, REVIEWER_TOKEN, { rationale: 'second' });
+    expect(second.status).toBe(409);
+  });
+
   it('denies a review row whose hash does not match the revision', async () => {
     const proposal = await createProposal(OWNER_TOKEN, { type: 'NOTE' });
     const reviewer = await contextFor(REVIEWER_TOKEN, GLOBAL_WS);

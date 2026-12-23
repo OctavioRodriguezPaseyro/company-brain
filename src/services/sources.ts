@@ -14,6 +14,8 @@ export async function createManualSource(
   identity: Identity,
   input: { workspaceId: string; title: string; content: string; mimeType?: string },
 ): Promise<{ sourceId: string; sourceRevisionId: string; contentHash: string }> {
+  const may = await client.query(`SELECT has_permission('create', $1) AS allowed`, [input.workspaceId]);
+  if (!may.rows[0]?.allowed) fail('FORBIDDEN', 'create permission required');
   const source = await client.query(
     `INSERT INTO sources(organization_id, workspace_id, kind, external_ref, title, default_authority,
         created_by_type, created_by_id)

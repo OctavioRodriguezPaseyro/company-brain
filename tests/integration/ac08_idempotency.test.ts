@@ -6,7 +6,8 @@ import {
 } from './helpers.js';
 
 async function proposalPayload(token: string, workspaceId: string) {
-  const entity = await createEntity(token, workspaceId);
+  // Entity fixtures are curated by the owner; the proposal uses the given actor.
+  const entity = await createEntity(OWNER_TOKEN, GLOBAL_WS);
   const source = await createSource(token, workspaceId);
   return {
     workspaceId,

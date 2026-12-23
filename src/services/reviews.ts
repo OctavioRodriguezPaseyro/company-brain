@@ -141,21 +141,26 @@ export async function reject(client: PoolClient, identity: Identity, taskId: str
   if (!rationale) fail('VALIDATION_ERROR', 'rationale required', { fieldErrors: [{ field: 'rationale', code: 'missing_evidence' }] });
   const task = await client.query(
     `SELECT t.*, i.workspace_id, i.organization_id, r.content_hash, r.hash_algorithm,
-            r.canonicalization_version FROM review_tasks t
+            r.canonicalization_version, r.status AS revision_status FROM review_tasks t
        JOIN knowledge_items i ON i.knowledge_id=t.target_id
        JOIN knowledge_revisions r ON r.revision_id=t.revision_id WHERE t.review_task_id=$1 FOR UPDATE OF t`,
     [taskId],
   );
   const row = task.rows[0];
   if (!row) fail('NOT_FOUND', 'review task not found');
+  if (!['CREATED', 'ASSIGNED', 'IN_PROGRESS'].includes(String(row.status))) {
+    fail('CONFLICT', 'review task already decided');
+  }
+  if (row.revision_status !== 'PENDING_REVIEW') fail('STALE_REVISION', 'revision is not pending review');
   if (!await permission(client, 'approve', String(row.workspace_id))) fail('FORBIDDEN', 'approve permission required');
+  const role = await orgRole(client, identity);
   const reviewId = randomUUID();
   await client.query(
     `INSERT INTO reviews(review_id,organization_id,target_type,target_id,revision_id,content_hash,hash_algorithm,
         canonicalization_version,decision,reviewer_id,reviewer_role,comments)
-     VALUES ($1,$2,'KNOWLEDGE_REVISION',$3,$4,$5,$6,$7,'REJECT',$8,'REVIEWER',$9)`,
+     VALUES ($1,$2,'KNOWLEDGE_REVISION',$3,$4,$5,$6,$7,'REJECT',$8,$9,$10)`,
     [reviewId, row.organization_id, row.target_id, row.revision_id, row.content_hash, row.hash_algorithm,
-     row.canonicalization_version, identity.actorId, rationale],
+     row.canonicalization_version, identity.actorId, role, rationale],
   );
   await client.query(`UPDATE knowledge_revisions SET status='REJECTED' WHERE revision_id=$1`, [row.revision_id]);
   // A rejected corrective revision must not erase an already approved revision.

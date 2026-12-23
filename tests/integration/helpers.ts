@@ -289,7 +289,7 @@ export async function createProposal(
   options: ProposalOptions = {},
 ): Promise<ApiResponse> {
   const workspaceId = options.workspaceId ?? GLOBAL_WS;
-  const alias = options.alias ?? (await createEntity(token, workspaceId)).alias;
+  const alias = options.alias ?? (await createEntity(OWNER_TOKEN, GLOBAL_WS)).alias;
   const source = options.evidence === false ? null : await createSource(token, workspaceId);
   const payload: Record<string, unknown> = {
     workspaceId,

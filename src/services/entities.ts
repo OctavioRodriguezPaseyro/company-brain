@@ -42,6 +42,8 @@ export async function createEntity(
   actorId: string,
   alias?: string,
 ): Promise<string> {
+  const may = await client.query(`SELECT has_permission('curate', $1) AS allowed`, [workspaceId]);
+  if (!may.rows[0]?.allowed) fail('FORBIDDEN', 'curate permission required');
   const result = await client.query(
     `INSERT INTO entities(organization_id, workspace_id, type, canonical_name, created_by_id)
      VALUES ($1,$2,$3,$4,$5) RETURNING entity_id`,
