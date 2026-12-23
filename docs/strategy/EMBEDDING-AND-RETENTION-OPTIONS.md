@@ -101,6 +101,22 @@ partition drop (`DROP PARTITION`) rather than row mutation (audit is immutable
 by trigger), and do not hardcode 7 years. The targets remain *unproven* until
 the restore/PITR drills are run at production volume.
 
+### Measured finding: OR query parsing (2026-12-23)
+
+`npm run eval` on the synthetic golden set showed the lexical baseline at
+0.00/0.00/0.00 (recall/MRR/nDCG): `plainto_tsquery` ANDs every term, so one word
+missing from the document drops the whole result.
+
+A change to OR-with-prefix matching (words reduced to letters/digits, joined
+with `|`) raised lexical to **0.67 / 0.54 / 0.57** (semantic reference:
+0.83 / 0.63 / 0.68) - but it broke seven precise-behavior tests (shared words
+pull in unrelated readable documents, and "no results" expectations no longer
+hold). It was reverted, not shipped.
+
+Conclusion: the right next step is a *ranked* relaxation (AND first, OR as a
+lower-ranked tier, or an explicit `mode=relaxed`) measured with this harness,
+not a blanket OR. The harness exists precisely to make that trade-off visible.
+
 ## 3. Owner decisions (approved 2026-12-23)
 
 - [x] `OQ-015`: "local TEI + Qwen3-Embedding-0.6B default, golden-set comparison before locking". Approved.
