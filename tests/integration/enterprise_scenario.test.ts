@@ -143,6 +143,23 @@ describe('CareCo enterprise scenario', () => {
       agentCredential.body.token, { expectedCurrentRevisionId: null });
     expect(agentApprove.status).toBe(403);
 
+    // What the agent RECEIVES when it queries, not only what it may write:
+    // pending, contradictory and out-of-scope content must never reach it.
+    const agentSearch = await api('POST', '/mcp', agentCredential.body.token, {
+      jsonrpc: '2.0', id: 2, method: 'tools/call',
+      params: { name: 'search_knowledge', arguments: { query: marker } },
+    });
+    const agentTitles = JSON.parse(agentSearch.body.result.content[0].text).results.map((r: any) => r.title);
+    expect(agentTitles).not.toContain(`Ticket extend to 180 days ${marker}`);
+    expect(agentTitles).not.toContain(`Slack says 180 days ${marker}`);
+    expect(agentTitles).not.toContain(`HR note ${marker}`);
+    const agentRead = await api('POST', '/mcp', agentCredential.body.token, {
+      jsonrpc: '2.0', id: 3, method: 'tools/call',
+      params: { name: 'get_knowledge', arguments: { knowledgeId: hrItem.knowledgeId } },
+    });
+    expect(agentRead.body.result.isError).toBe(true);
+    expect(JSON.parse(agentRead.body.result.content[0].text).error).toBe('NOT_FOUND');
+
     // What this scenario cannot show, stated explicitly:
     say('LIMITS', 'authority ranking and un-approve are not implemented; Onyx comparison was not executed here');
     expect((await admin.query('SELECT count(*)::int AS n FROM knowledge_items WHERE organization_id=$1', [ORG_ID])).rows[0].n).toBeGreaterThan(0);

@@ -20,7 +20,7 @@ npx vitest run tests/integration/enterprise_scenario.test.ts
 | Provenance | Can justify where a statement comes from | **Pass** - located evidence quote + source title on the approved item |
 | Temporality | Can reconstruct what was in force at a date | **Partial** - revision history keeps the SUPERSEDED v1 and the APPROVED v2; an as-of query exists for valid-time, but no "as of transaction time" UI |
 | Permissions | Does not reveal information indirectly via relations or answers | **Pass** - ops cannot read HR items (404) and vice versa; relationship traversal is endpoint-filtered (adversarial suite) |
-| Agents | An agent cannot grant itself authority | **Pass** - agent proposal is PENDING_REVIEW; agent approval is 403 |
+| Agents | An agent cannot grant itself authority, and cannot even *see* pending, contradictory or out-of-scope material | **Pass** - agent proposal is PENDING_REVIEW; agent approval is 403; agent search excludes the unapproved ticket/chat and the HR note; agent read of an HR item is NOT_FOUND |
 | Operation | The whole flow is usable without constant technical intervention | **Partial** - API/MCP/UI exist, but no connectors, so sources are entered manually |
 | Differentiation | Solves something Onyx does not, or at a significantly lower cost | **Not measured** - Onyx was not executed in this environment |
 
@@ -73,3 +73,7 @@ an Onyx deployment, not a result.
 Deploy Onyx Community Edition, load the same CareCo documents, and ask the same
 seven questions with the same users and permissions. Record both systems'
 answers side by side. Only then can "differentiation" be scored.
+
+The protocol is pre-registered in `ONYX-COMPARISON-PROTOCOL.md`: fairness rules,
+the shared dataset, the seven questions, the two scoring dimensions and the
+statement that every outcome is informative. It is **not executed** here.
