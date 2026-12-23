@@ -31,7 +31,7 @@ q "GRANT USAGE ON SCHEMA public TO app_runtime;
    GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO app_runtime;"
 
 export COMPANY_BRAIN_ORG_ID="$ORG"
-OWNER_TOKEN=$(cd "$ROOT" && npm run bootstrap 2>/dev/null | awk -F= '/^TOKEN=/{print $2}')
+OWNER_TOKEN=$(cd "$ROOT" && BOOTSTRAP_PRINT_TOKEN=1 npm run bootstrap 2>/dev/null | awk -F= '/^TOKEN=/{print $2}')
 
 GLOBAL_WS="aaaaaaaa-1111-4111-8111-111111111111"
 PROJECT_WS="aaaaaaaa-2222-4222-8222-222222222222"

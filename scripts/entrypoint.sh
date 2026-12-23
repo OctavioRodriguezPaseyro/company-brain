@@ -11,7 +11,9 @@ echo 'provisioning runtime role...'
 npx tsx scripts/provision-runtime.ts
 
 echo 'bootstrapping organization and owner credential...'
-npx tsx scripts/bootstrap.ts
+# The owner token is written to a file instead of the container log; bootstrap
+# is idempotent, so restarts do not mint (or print) another one (CB-20).
+BOOTSTRAP_TOKEN_FILE=${BOOTSTRAP_TOKEN_FILE:-/tmp/company-brain-owner-token} npx tsx scripts/bootstrap.ts
 
 echo 'starting API...'
 exec npx tsx src/server.ts

@@ -23,8 +23,10 @@ Tracing is optional: set `OTEL_EXPORTER_OTLP_ENDPOINT` (and optionally `OTEL_SER
 docker compose up --build
 ```
 
-The API container migrates, provisions the runtime role, bootstraps the organization and prints an
-owner token (`TOKEN=...`) once. Store it; it is not shown again. The server listens on :3000.
+The API container migrates, provisions the runtime role and bootstraps the organization. On the
+first start it writes the owner token to `/tmp/company-brain-owner-token` (mode 0600) instead of
+the container log; read it with `docker compose exec api cat /tmp/company-brain-owner-token` and
+store it. Bootstrap is idempotent: restarts do not mint another token. The server listens on :3000.
 
 ## 3. Health checks
 
