@@ -69,7 +69,8 @@ export function readTools(): Tool[] {
           query: z.string().min(1).max(500),
           workspaceId: z.string().uuid().optional(),
           types: z.array(z.string()).optional(),
-          statuses: z.array(z.string()).optional(),
+          // Same bound as REST: quarantined or draft content is not retrievable.
+          statuses: z.array(z.enum(['APPROVED', 'STALE'])).optional(),
           asOfValid: z.string().optional(),
           limit: z.number().int().min(1).max(100).optional(),
         }).parse(args);
@@ -496,6 +497,12 @@ export function registerMcp(app: FastifyInstance, pool: Pool): void {
             }
             return respond({ content: [{ type: 'text', text: JSON.stringify(outcome.value) }] });
           } catch (error) {
+            if (error instanceof z.ZodError) {
+              return respond({
+                content: [{ type: 'text', text: JSON.stringify({ error: 'INVALID_PARAMS', message: 'invalid arguments' }) }],
+                isError: true,
+              });
+            }
             const err = error as HttpError;
             const code = typeof err.code === 'string' ? err.code : 'INTERNAL_ERROR';
             return respond({

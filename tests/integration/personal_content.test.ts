@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { getKnowledge } from '../../src/services/knowledge.js';
+import { ensureUserKey } from '../../src/services/user-keys.js';
 import {
   MEMBER_TOKEN, ORG_ID, OWNER_TOKEN, PERSONAL_WS, REVIEWER_TOKEN,
-  addWorkspaceMember, admin, api, asCommitted, createProposal, createWorkspace, seedActor,
+  addWorkspaceMember, admin, api, asCommitted, createProposal, createWorkspace, openActor, seedActor,
 } from './helpers.js';
 
 /** Fixture: approves a revision directly (personal review cannot be done by another actor). */
@@ -63,6 +64,21 @@ describe('personal content encryption (Phase 5 core)', () => {
       content: 'new content', comment: 'edit',
     });
     expect(res.status).toBe(409);
+  });
+
+  it('agrees on one user key under concurrent first writes', async () => {
+    const actor = await seedActor({ role: 'MEMBER' });
+    const a = await openActor({ organizationId: ORG_ID, actorType: 'USER', actorId: actor.userId });
+    const b = await openActor({ organizationId: ORG_ID, actorType: 'USER', actorId: actor.userId });
+    const pa = ensureUserKey(a.client, actor.userId);
+    const pb = ensureUserKey(b.client, actor.userId);
+    const ka = await pa;
+    await a.commit();
+    const kb = await pb;
+    await b.commit();
+    expect(ka).toBe(kb);
+    const stored = await admin.query('SELECT key_id FROM users WHERE user_id=$1', [actor.userId]);
+    expect(stored.rows[0].key_id).toBe(ka);
   });
 
   it('is unrecoverable after erasure while company knowledge remains readable', async () => {

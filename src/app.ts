@@ -138,7 +138,8 @@ export function buildApp(databaseUrl: string, options: AppOptions = {}): Fastify
 
   app.addHook('preHandler', async (request) => {
     // The web UI authenticates itself with a session cookie and renders HTML.
-    if (request.url === '/health' || request.url === '/ui' || request.url.startsWith('/ui/')) return;
+    const path = request.url.split('?')[0];
+    if (request.url === '/health' || path === '/ui' || path!.startsWith('/ui/')) return;
     const identity = await authenticate(pool, request.headers.authorization);
     (request as FastifyRequest & { identity: Identity }).identity = identity;
   });

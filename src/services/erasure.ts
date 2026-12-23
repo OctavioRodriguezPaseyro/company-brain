@@ -143,6 +143,18 @@ export async function approveErasure(
   );
   await client.query(`UPDATE organization_members SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, [row.subject_user_id]);
   await client.query(`UPDATE workspace_members SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, [row.subject_user_id]);
+  // Agents owned by the subject must not outlive the erasure (audit CB-05).
+  await client.query(
+    `UPDATE agent_credentials SET revoked_at=now()
+      WHERE revoked_at IS NULL
+        AND agent_id IN (SELECT agent_id FROM agents WHERE owner_user_id=$1)`,
+    [row.subject_user_id],
+  );
+  await client.query(
+    `UPDATE agents SET status='REVOKED', revoked_at=now()
+      WHERE owner_user_id=$1 AND revoked_at IS NULL`,
+    [row.subject_user_id],
+  );
 
   await client.query(
     `UPDATE erasure_requests

@@ -17,6 +17,9 @@ export interface IssuedToken {
  * The plaintext token is returned once and only its hash is stored.
  */
 export async function issueToken(client: PoolClient, identity: Identity, ttlDays: number): Promise<IssuedToken> {
+  // Agents hold their own credential table; letting them mint long-lived API
+  // tokens would make suspension and revocation ineffective (audit CB-02).
+  if (identity.actorType !== 'USER') fail('FORBIDDEN', 'only human users may mint API tokens');
   const token = `cbk_${randomBytes(32).toString('base64url')}`;
   const tokenId = randomUUID();
   const prefix = token.slice(0, 12);

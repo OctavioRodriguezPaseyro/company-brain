@@ -45,6 +45,15 @@ describe('MCP server: read-only tools (Phase 4 P4-2)', () => {
     for (const tool of res.body.result.tools) expect(tool.inputSchema).toBeTruthy();
   });
 
+  it('accepts only APPROVED/STALE statuses in search', async () => {
+    const res = await rpc(OWNER_TOKEN, {
+      jsonrpc: '2.0', id: 9, method: 'tools/call',
+      params: { name: 'search_knowledge', arguments: { query: 'x', statuses: ['QUARANTINED'] } },
+    });
+    expect(res.body.result.isError).toBe(true);
+    expect(JSON.parse(res.body.result.content[0].text).error).toBe('INVALID_PARAMS');
+  });
+
   it('searches approved knowledge', async () => {
     const term = `mcp${randomUUID().slice(0, 8)}`;
     await createApprovedItem(OWNER_TOKEN, { type: 'NOTE', title: term, content: term });

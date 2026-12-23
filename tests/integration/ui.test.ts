@@ -25,6 +25,8 @@ describe('reviewer web UI (Phase 10 MVP)', () => {
     expect(res.status).toBe(303);
     expect(res.headers.location).toBe('/ui/login');
     expect((await api('GET', '/ui/login')).status).toBe(200);
+    // A query string must not bypass the UI auth skip.
+    expect((await api('GET', '/ui?x=1')).status).toBe(303);
   });
 
   it('rejects an invalid token at login', async () => {

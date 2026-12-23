@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MEMBER_TOKEN, OWNER_TOKEN, api, seedActor } from './helpers.js';
+import { MEMBER_TOKEN, OWNER_TOKEN, api, seedActor, seedActorToken } from './helpers.js';
 
 describe('token management: issuance, rotation and revocation (charter item 4)', () => {
   it('issues a working token for the calling actor, inheriting scopes', async () => {
@@ -48,6 +48,12 @@ describe('token management: issuance, rotation and revocation (charter item 4)',
     // The owner's token is untouched.
     expect((await api('GET', '/v1/workspaces', issued.body.token)).status).toBe(200);
     expect((await api('DELETE', `/v1/tokens/${issued.body.tokenId}`, OWNER_TOKEN)).status).toBe(200);
+  });
+
+  it('does not let non-human actors mint API tokens', async () => {
+    const agentToken = await seedActorToken('AGENT');
+    const res = await api('POST', '/v1/tokens', agentToken, {});
+    expect(res.status).toBe(403);
   });
 
   it('validates the requested lifetime', async () => {

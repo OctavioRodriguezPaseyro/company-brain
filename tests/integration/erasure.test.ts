@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { KeyDestroyedError, LocalKms } from '../../src/crypto/kms.js';
 import { isKeyUsable } from '../../src/services/erasure.js';
-import { MEMBER_TOKEN, OWNER_TOKEN, admin, api, asCommitted, contextFor, seedActor } from './helpers.js';
+import { MEMBER_TOKEN, ORG_ID, OWNER_TOKEN, admin, api, asCommitted, contextFor, seedActor } from './helpers.js';
 
 const kms = new LocalKms(Buffer.alloc(32, 7));
 
@@ -28,6 +28,11 @@ describe('erasure workflow and local KMS stub (Phase 5 P5-2/P5-3/P5-4)', () => {
     const keyId = randomUUID();
     await admin.query(`UPDATE users SET key_id=$1 WHERE user_id=$2`, [keyId, subject.userId]);
 
+    const agentId = randomUUID();
+    await admin.query(
+      `INSERT INTO agents(agent_id, organization_id, name, owner_user_id) VALUES ($1,$2,'subject agent',$3)`,
+      [agentId, ORG_ID, subject.userId],
+    );
     const erasureRequestId = await requestErasure(subject.userId);
 
     const selfApprove = await api('POST', `/v1/erasure-requests/${erasureRequestId}/approve`, OWNER_TOKEN);
@@ -45,6 +50,8 @@ describe('erasure workflow and local KMS stub (Phase 5 P5-2/P5-3/P5-4)', () => {
     expect((await admin.query('SELECT count(*)::int AS n FROM organization_members WHERE user_id=$1 AND revoked_at IS NULL', [subject.userId])).rows[0].n).toBe(0);
     // Credentials are not mutated; they are refused because the user is erased.
     expect((await api('GET', '/v1/workspaces', subject.token)).status).toBe(401);
+    const agent = await admin.query('SELECT status FROM agents WHERE agent_id=$1', [agentId]);
+    expect(agent.rows[0].status).toBe('REVOKED');
 
     const destroyed = await asCommitted(await contextFor(approver.token), (c) => isKeyUsable(c, keyId));
     expect(destroyed).toBe(false);
