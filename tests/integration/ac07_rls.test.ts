@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { buildApp } from '../../src/app.js';
 import {
-  GLOBAL_WS, MEMBER_TOKEN, OTHER_ORG_ID, OTHER_TOKEN, OWNER_TOKEN, PERSONAL_WS, REVIEWER_TOKEN,
+  GLOBAL_WS, MEMBER_TOKEN, ORG_ID, OTHER_ORG_ID, OTHER_TOKEN, OWNER_TOKEN, PERSONAL_WS, REVIEWER_TOKEN,
   addWorkspaceMember, api, asRuntime, contextFor, createApprovedItem, createEntity, createProposal,
-  createSource, createWorkspace, unique,
+  createSource, createWorkspace, env, unique,
 } from './helpers.js';
 
 describe('AC-7 tenant, workspace and personal isolation', () => {
@@ -93,6 +94,22 @@ describe('AC-7 tenant, workspace and personal isolation', () => {
 
     expect(await visible()).toEqual({ sources: 0, entities: 0 });
     expect(await visible(PERSONAL_WS)).toEqual({ sources: 1, entities: 1 });
+  });
+
+  it('rejects tokens from another organization when the deployment pins one', async () => {
+    const pinned = buildApp(env.DATABASE_URL!, { organizationId: ORG_ID });
+    try {
+      const foreign = await pinned.inject({
+        method: 'GET', url: '/v1/workspaces', headers: { authorization: `Bearer ${OTHER_TOKEN}` },
+      });
+      expect(foreign.statusCode).toBe(401);
+      const own = await pinned.inject({
+        method: 'GET', url: '/v1/workspaces', headers: { authorization: `Bearer ${OWNER_TOKEN}` },
+      });
+      expect(own.statusCode).toBe(200);
+    } finally {
+      await pinned.close();
+    }
   });
 
   it('scopes source revisions and entity aliases to their readable parent', async () => {

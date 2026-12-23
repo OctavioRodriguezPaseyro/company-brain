@@ -5,7 +5,7 @@ import { closePool } from './db.js';
 import { startTelemetry } from './telemetry.js';
 
 const config = loadConfig();
-const app = buildApp(config.databaseUrl, { kms: kmsFromEnv() });
+const app = buildApp(config.databaseUrl, { kms: kmsFromEnv(), organizationId: config.organizationId });
 const shutdownTelemetry = await startTelemetry();
 
 async function main(): Promise<void> {

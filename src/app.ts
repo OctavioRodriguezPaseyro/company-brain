@@ -35,6 +35,8 @@ export interface AppOptions {
   embeddingProvider?: EmbeddingProvider;
   /** Key service for sealing personal content; personal writes fail closed without it. */
   kms?: LocalKms;
+  /** Deployment organization: tokens from any other organization are rejected (charter §4.4). */
+  organizationId?: string;
 }
 
 type Handler = (client: PoolClient, identity: Identity, request: FastifyRequest) => Promise<unknown>;
@@ -140,7 +142,7 @@ export function buildApp(databaseUrl: string, options: AppOptions = {}): Fastify
     // The web UI authenticates itself with a session cookie and renders HTML.
     const path = request.url.split('?')[0];
     if (request.url === '/health' || path === '/ui' || path!.startsWith('/ui/')) return;
-    const identity = await authenticate(pool, request.headers.authorization);
+    const identity = await authenticate(pool, request.headers.authorization, options.organizationId);
     (request as FastifyRequest & { identity: Identity }).identity = identity;
   });
 

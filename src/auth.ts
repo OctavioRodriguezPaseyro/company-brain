@@ -11,7 +11,7 @@ export function extractBearer(header: string | undefined): string | null {
   return match?.[1] ?? null;
 }
 
-export async function authenticate(pool: Pool, header: string | undefined): Promise<Identity> {
+export async function authenticate(pool: Pool, header: string | undefined, expectedOrganizationId?: string): Promise<Identity> {
   const token = extractBearer(header);
   if (!token) fail('UNAUTHENTICATED', 'valid bearer token required');
   const row = await withSpan('auth.verify', {}, async () => {
@@ -22,6 +22,11 @@ export async function authenticate(pool: Pool, header: string | undefined): Prom
     return result.rows[0];
   });
   if (!row) fail('UNAUTHENTICATED', 'invalid or expired token');
+  // The organization is a deployment property, not something a client picks:
+  // a token from another organization is not a credential for this server.
+  if (expectedOrganizationId && String(row.organization_id) !== expectedOrganizationId) {
+    fail('UNAUTHENTICATED', 'invalid or expired token');
+  }
   return {
     organizationId: String(row.organization_id),
     actorType: row.actor_type,
