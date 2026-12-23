@@ -101,8 +101,13 @@ partition drop (`DROP PARTITION`) rather than row mutation (audit is immutable
 by trigger), and do not hardcode 7 years. The targets remain *unproven* until
 the restore/PITR drills are run at production volume.
 
-## 3. Owner decisions requested
+## 3. Owner decisions (approved 2026-12-23)
 
-- [ ] `OQ-015`: approve "local TEI + Qwen3-Embedding-0.6B default, golden-set comparison before locking".
-- [ ] `OQ-011`: approve per-class retention defaults (audit metadata 6-12 months configurable) instead of a blanket 7 years.
-- [ ] If a hosted embedding API is ever wanted: explicit consent plus a data-processing agreement.
+- [x] `OQ-015`: "local TEI + Qwen3-Embedding-0.6B default, golden-set comparison before locking". Approved.
+- [x] `OQ-011`: per-class retention defaults (audit metadata 6-12 months configurable) instead of a blanket 7 years. Approved.
+- [ ] If a hosted embedding API is ever wanted: explicit consent plus a data-processing agreement (still open).
+
+Consequences recorded: the embeddings column dimension changes to the chosen
+model's size in a forward migration when the model is locked; the golden set is
+a prerequisite. Retention becomes per-deployment configuration expired by
+partition drop.

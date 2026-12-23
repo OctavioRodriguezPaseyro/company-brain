@@ -44,7 +44,13 @@ usage/cost screen and the permission matrix. Job, usage and permission details
 are restricted to administrator roles. `admin_ui.test.ts` covers each screen,
 including the non-administrator view.
 
-## 5. Remaining for the full product
+## 5. Accessibility and browser tests (2026-12-23)
 
-Entity management, quarantine/release/modify screens, notifications, richer
-editor, accessibility audit, Playwright browser tests, i18n.
+`tests/e2e/a11y.spec.ts` runs Playwright against the real fastify app in
+Chromium and scans the login, overview, search, review queue, review bundle and
+knowledge detail pages with axe-core under the WCAG 2.1 A/AA rule set. All six
+pass with zero violations. Run with `npm run test:e2e` (CI installs Chromium).
+
+## 6. Remaining for the full product
+
+Notifications, richer editor, i18n, deeper admin workflows.

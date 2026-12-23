@@ -19,7 +19,8 @@
     "bootstrap": "tsx scripts/bootstrap.ts",
     "test": "vitest run",
     "test:integration": "vitest run tests/integration",
-    "bench": "tsx scripts/bench.mts"
+    "bench": "tsx scripts/bench.mts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@opentelemetry/api": "^1.10.0",
@@ -31,7 +32,9 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@opentelemetry/sdk-trace": "^3.2.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.15.5",
     "tsx": "^4.23.15",

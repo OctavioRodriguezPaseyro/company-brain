@@ -5,3 +5,5 @@ dist/
 tests/.env.test
 *.tsbuildinfo
 *.log
+test-results/
+playwright-report/

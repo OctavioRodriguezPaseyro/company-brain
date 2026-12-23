@@ -34,3 +34,8 @@ jobs:
         run: bash scripts/prepare-test-db.sh
 
       - run: npm test
+
+      - name: Install browser
+        run: npx playwright install --with-deps chromium
+
+      - run: npm run test:e2e
