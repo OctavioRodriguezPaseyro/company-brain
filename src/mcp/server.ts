@@ -14,6 +14,7 @@ import { assertAgentMayRun, assertNoLoop, reserveToolCall, withAgentConcurrency 
 import { proposeRelationship } from '../services/relationships.js';
 import { requestVerification } from '../services/verification.js';
 import { segmentPassages } from '../text.js';
+import { withSpan } from '../telemetry.js';
 
 /** Pinned MCP revision; older revisions are accepted via the header, behavior is this one. */
 export const MCP_PROTOCOL_VERSION = '2026-07-28';
@@ -470,7 +471,7 @@ export function registerMcp(app: FastifyInstance, pool: Pool): void {
           const args = message.params?.arguments ?? {};
           const argFingerprint = fingerprint({ tool: tool.name, args });
           try {
-            const outcome = await withAgentConcurrency(identity, () => withActor(pool, identity, async (client) => {
+            const outcome = await withSpan('mcp.tool', { 'mcp.tool.name': tool.name }, () => withAgentConcurrency(identity, () => withActor(pool, identity, async (client) => {
               // Kill switches act before authorization and side effects (08 §8.2).
               await assertAgentMayRun(client, identity);
               if (identity.actorType === 'AGENT'
@@ -486,7 +487,7 @@ export function registerMcp(app: FastifyInstance, pool: Pool): void {
                 metadata: { fingerprint: argFingerprint },
               });
               return { tripped: false as const, value };
-            }));
+            })));
             if (outcome.tripped) {
               return respond({
                 content: [{ type: 'text', text: JSON.stringify({ error: 'RATE_LIMITED', message: 'circuit open for 60 seconds' }) }],

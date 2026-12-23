@@ -5,6 +5,7 @@ import { kmsFromEnv, setKms } from './crypto/content.js';
 import { closePool, getPool, withActor, type Identity } from './db.js';
 import { embeddingProviderFromEnv } from './services/embeddings.js';
 import { processNextJob, reapExpiredLeases } from './services/jobs.js';
+import { startTelemetry } from './telemetry.js';
 import { buildJobHandlers } from './worker-handlers.js';
 
 /**
@@ -33,6 +34,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 const pool = getPool(config.databaseUrl);
+const shutdownTelemetry = await startTelemetry();
 let lastReap = 0;
 console.log(`worker ${workerId} started (org ${config.organizationId})`);
 while (!stopping) {
@@ -47,4 +49,5 @@ while (!stopping) {
   if (!worked) await new Promise((resolve) => setTimeout(resolve, pollMs));
 }
 await closePool();
+await shutdownTelemetry();
 console.log('worker stopped');

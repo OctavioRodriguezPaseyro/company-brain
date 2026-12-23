@@ -3,6 +3,7 @@ import type { Identity } from './db.js';
 import { fail } from './errors.js';
 import { tokenHash } from './hash.js';
 import { randomUUID } from 'node:crypto';
+import { withSpan } from './telemetry.js';
 
 export function extractBearer(header: string | undefined): string | null {
   if (!header) return null;
@@ -13,11 +14,13 @@ export function extractBearer(header: string | undefined): string | null {
 export async function authenticate(pool: Pool, header: string | undefined): Promise<Identity> {
   const token = extractBearer(header);
   if (!token) fail('UNAUTHENTICATED', 'valid bearer token required');
-  const result = await pool.query(
-    'SELECT organization_id, actor_type, actor_id, scopes FROM authenticate_token($1)',
-    [tokenHash(token)],
-  );
-  const row = result.rows[0];
+  const row = await withSpan('auth.verify', {}, async () => {
+    const result = await pool.query(
+      'SELECT organization_id, actor_type, actor_id, scopes FROM authenticate_token($1)',
+      [tokenHash(token)],
+    );
+    return result.rows[0];
+  });
   if (!row) fail('UNAUTHENTICATED', 'invalid or expired token');
   return {
     organizationId: String(row.organization_id),

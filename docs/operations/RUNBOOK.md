@@ -15,6 +15,8 @@ npm run worker                   # background jobs (needs DATABASE_URL, COMPANY_
 
 `tests/.env.test` is generated and git-ignored. It contains live test tokens: never commit or paste it.
 
+Tracing is optional: set `OTEL_EXPORTER_OTLP_ENDPOINT` (and optionally `OTEL_SERVICE_NAME`) for the API or worker to export spans (auth, database transaction, MCP tool calls). Without it, tracing is a no-op.
+
 ## 2. Container deployment
 
 ```sh

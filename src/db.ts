@@ -2,6 +2,7 @@ import pg from 'pg';
 import type { Pool, PoolClient } from 'pg';
 import type { ActorType } from './types.js';
 import { fail } from './errors.js';
+import { withSpan } from './telemetry.js';
 
 export interface Identity {
   organizationId: string;
@@ -33,6 +34,10 @@ export async function closePool(): Promise<void> {
 
 /** All tenant work runs in a transaction with transaction-scoped identity. */
 export async function withActor<T>(pool: Pool, identity: Identity, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  return withSpan('db.transaction', { 'app.actor_type': identity.actorType }, () => withActorSpan(pool, identity, fn));
+}
+
+async function withActorSpan<T>(pool: Pool, identity: Identity, fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

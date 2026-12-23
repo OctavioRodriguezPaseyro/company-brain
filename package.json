@@ -5,7 +5,9 @@
   "type": "module",
   "description": "Company Brain — trustworthy knowledge foundation (Phase 1)",
   "license": "AGPL-3.0-or-later",
-  "engines": { "node": ">=22.5.0" },
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
@@ -20,12 +22,16 @@
     "bench": "tsx scripts/bench.mts"
   },
   "dependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.303.0",
+    "@opentelemetry/sdk-node": "^0.303.0",
     "fastify": "^5.6.0",
+    "node-pg-migrate": "^7.9.0",
     "pg": "^8.16.3",
-    "zod": "^3.25.76",
-    "node-pg-migrate": "^7.9.0"
+    "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@opentelemetry/sdk-trace": "^3.2.0",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.15.5",
     "tsx": "^4.23.15",
