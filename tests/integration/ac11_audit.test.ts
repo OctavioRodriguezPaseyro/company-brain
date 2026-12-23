@@ -45,14 +45,19 @@ describe('AC-11 audit events are append-only and hash-chained', () => {
     expect(member.body.events.some((e: any) => e.actor_id !== memberId)).toBe(false);
   });
 
-  it('rejects updates and deletes even for an audit-permitted actor', async () => {
+  it('does not update or delete audit events even for an audit-permitted actor', async () => {
     const owner = await contextFor(OWNER_TOKEN);
     await expect(asRuntime(owner, async (client) => {
       await client.query(`UPDATE audit_events SET action='tampered' WHERE organization_id=$1`, [owner.organizationId]);
     })).rejects.toThrow(/update not allowed/);
-    await expect(asRuntime(owner, async (client) => {
-      await client.query(`DELETE FROM audit_events WHERE organization_id=$1`, [owner.organizationId]);
-    })).rejects.toThrow(/delete not allowed/);
+    const before = await admin.query('SELECT count(*)::int AS n FROM audit_events WHERE organization_id=$1', [owner.organizationId]);
+    await asRuntime(owner, async (client) => {
+      // The restrictive DELETE policy filters the rows before the trigger.
+      const deleted = await client.query(`DELETE FROM audit_events WHERE organization_id=$1`, [owner.organizationId]);
+      expect(deleted.rowCount).toBe(0);
+    });
+    const after = await admin.query('SELECT count(*)::int AS n FROM audit_events WHERE organization_id=$1', [owner.organizationId]);
+    expect(after.rows[0].n).toBe(before.rows[0].n);
   });
 
   it('rejects audit rows attributed to another actor', async () => {

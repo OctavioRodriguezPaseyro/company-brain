@@ -26,6 +26,7 @@ describe('AC-1 migrations apply cleanly to a fresh PostgreSQL database', () => {
       '1700000000018_personal_self_approval',
       '1700000000019_service_workspace_scope',
       '1700000000020_policy_correlation',
+      '1700000000021_rls_command_split',
     ]);
   });
 

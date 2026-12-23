@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app.js';
 import {
-  GLOBAL_WS, MEMBER_TOKEN, ORG_ID, OTHER_ORG_ID, OTHER_TOKEN, OWNER_TOKEN, PERSONAL_WS, REVIEWER_TOKEN,
-  addWorkspaceMember, api, asRuntime, contextFor, createApprovedItem, createEntity, createProposal,
+  GLOBAL_WS, MEMBER_TOKEN, ORG_ID, OTHER_ORG_ID, OTHER_TOKEN, OWNER_TOKEN, PERSONAL_WS, PROJECT_WS, REVIEWER_TOKEN,
+  addWorkspaceMember, admin, api, asRuntime, contextFor, createApprovedItem, createEntity, createProposal,
   createSource, createWorkspace, env, unique,
 } from './helpers.js';
 
@@ -94,6 +94,25 @@ describe('AC-7 tenant, workspace and personal isolation', () => {
 
     expect(await visible()).toEqual({ sources: 0, entities: 0 });
     expect(await visible(PERSONAL_WS)).toEqual({ sources: 1, entities: 1 });
+  });
+
+  it('denies runtime deletes and membership escalation', async () => {
+    const item = await createApprovedItem(OWNER_TOKEN, { type: 'NOTE' });
+    const member = await contextFor(MEMBER_TOKEN);
+    await asRuntime(member, async (client) => {
+      // The row is readable, but DELETE is denied by the restrictive policy.
+      const deleted = await client.query('DELETE FROM knowledge_items WHERE knowledge_id=$1', [item.knowledgeId]);
+      expect(deleted.rowCount).toBe(0);
+      // No self-escalation to organization OWNER or workspace admin.
+      const org = await client.query(`UPDATE organization_members SET role='OWNER' WHERE user_id=$1`, [member.actorId]);
+      expect(org.rowCount).toBe(0);
+      const ws = await client.query(`UPDATE workspace_members SET role='WORKSPACE_ADMIN' WHERE user_id=$1`, [member.actorId]);
+      expect(ws.rowCount).toBe(0);
+    });
+    const stillThere = await admin.query('SELECT 1 FROM knowledge_items WHERE knowledge_id=$1', [item.knowledgeId]);
+    expect(stillThere.rowCount).toBe(1);
+    expect((await admin.query('SELECT role FROM organization_members WHERE user_id=$1', [member.actorId])).rows[0].role).toBe('MEMBER');
+    expect((await admin.query('SELECT role FROM workspace_members WHERE user_id=$1 AND workspace_id=$2', [member.actorId, PROJECT_WS])).rows[0].role).toBe('CONTRIBUTOR');
   });
 
   it('rejects tokens from another organization when the deployment pins one', async () => {
