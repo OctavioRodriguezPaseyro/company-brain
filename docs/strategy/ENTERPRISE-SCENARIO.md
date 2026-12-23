@@ -27,6 +27,14 @@ npx vitest run tests/integration/enterprise_scenario.test.ts
 The experiment does **not** assume Company Brain wins; five of seven criteria
 are met or partly met with our own data, one is unmeasured.
 
+**Scope of the experiment (explicit):** it evaluates the *authorized-knowledge
+query mode* - "what may this actor treat as current, approved knowledge?" - not
+every possible interaction with company knowledge. A different, legitimate task
+("list proposed policy changes and the contradictions still pending") must see
+pending material; visibility and authority are distinct concepts, and this
+scenario only measures the latter.
+
+
 ## 2. What the scenario does
 
 1. Seeds one ops workspace and one HR workspace with different members.

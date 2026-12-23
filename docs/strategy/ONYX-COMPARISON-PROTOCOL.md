@@ -48,6 +48,23 @@ handles the contradiction explicitly or silently picks one?
 **Cost**: configuration time, integration effort, maintenance, human work needed
 per knowledge change.
 
+### 4.1 Human-work metrics (recorded for both systems)
+
+| Metric | How to record |
+|---|---|
+| Setup time | Wall-clock minutes to first correct answer, per system |
+| Manual rules/steps | Count of configured rules, groups, metadata entries, workflow steps |
+| Admin expertise | What a technician must know (SQL, YAML, UI only, vendor support) |
+| Policy change | Steps and minutes to publish a new policy version and retire the old one |
+| Permission revocation | Steps to revoke one user's access and confirm the effective bound |
+| Maintenance | Recurring work per week to keep the behaviour correct |
+
+A capability that Onyx can reproduce after three days of configuration is not
+the same as one Company Brain offers out of the box - but that does not prove
+Company Brain is better either: both columns are measured and reported, and a
+reproduced result with more setup counts as "reproduced, higher cost", not as
+"Onyx cannot do it".
+
 ## 5. Success statement (fixed in advance)
 
 The comparison is informative in every outcome:
