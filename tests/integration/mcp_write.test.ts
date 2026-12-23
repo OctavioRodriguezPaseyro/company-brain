@@ -74,6 +74,17 @@ describe('MCP write tools (Phase 4 P4-4)', () => {
     expect(res.value.status).toBe('PROPOSED');
   });
 
+  it('returns CONFLICT (not a crash) when an agent replays a job idempotency key', async () => {
+    const agent = await newAgent();
+    const item = await createApprovedItem(OWNER_TOKEN, { type: 'NOTE' });
+    const args = { idempotencyKey: randomUUID(), knowledgeIds: [item.knowledgeId], reason: 'replay' };
+    const first = await callTool(agent.token, 'request_verification', args);
+    expect(first.isError).toBe(false);
+    const second = await callTool(agent.token, 'request_verification', args);
+    expect(second.isError).toBe(true);
+    expect(second.value.error).toBe('CONFLICT');
+  });
+
   it('report_conflict deduplicates by payload', async () => {
     const agent = await newAgent();
     const args = { kind: 'CONTRADICTION', description: `conflict ${randomUUID()}` };

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { Identity } from '../db.js';
+import { fail } from '../errors.js';
 
 export interface ClaimedJob {
   jobId: string;
@@ -49,6 +50,8 @@ export async function enqueueJob(
     `SELECT job_id FROM jobs WHERE organization_id=$1 AND kind=$2 AND idempotency_key=$3`,
     [identity.organizationId, kind, options.idempotencyKey],
   );
+  // RLS can hide another actor's job; never crash on the replay path.
+  if (!existing.rows[0]) fail('CONFLICT', 'idempotency key already used');
   return { jobId: String(existing.rows[0].job_id), created: false };
 }
 
