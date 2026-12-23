@@ -8,6 +8,7 @@ Trustworthy company knowledge foundation, built in phases against a frozen desig
 | `docs/governance/` | Owner decisions, Phase 1 charter and status reports |
 | `docs/governance/roadmap/` | Evidence-based implementation plans for Phases 2-10 |
 | `docs/strategy/` | Problem statement and competitive landscape |
+| `docs/legal/` | Erasure/crypto-shredding self-assessment (not legal advice) |
 | `docs/performance/` | Measured baseline and optimizations |
 | `validation/` | Phase 0.1 baseline validation suite and reports (immutable baseline) |
 | `migrations/` | `node-pg-migrate` migrations. `1700000000000_initial` is the canonical schema verbatim; later migrations are forward fixes |
