@@ -73,6 +73,11 @@ export async function primeAclCache(client: PoolClient | Pool): Promise<void> {
   );
 }
 
+/**
+ * Reserved for the post-MVP OAuth scope contract (08 §2.2, ADR-010). The MVP
+ * authorizes through has_permission(); token scopes are informational metadata
+ * today. See docs/governance/cb18-token-scopes.md.
+ */
 export function hasScope(identity: Identity, scope: string): boolean {
   return identity.scopes.includes(scope) || identity.scopes.includes('*');
 }
