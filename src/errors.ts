@@ -11,6 +11,7 @@ export type ErrorCode =
   | 'QUOTA_EXCEEDED'
   | 'ORG_KILL_SWITCH'
   | 'AGENT_SUSPENDED'
+  | 'PROVIDER_UNAVAILABLE'
   | 'INTERNAL_ERROR';
 
 const STATUS: Record<ErrorCode, number> = {
@@ -26,6 +27,7 @@ const STATUS: Record<ErrorCode, number> = {
   QUOTA_EXCEEDED: 429,
   ORG_KILL_SWITCH: 403,
   AGENT_SUSPENDED: 403,
+  PROVIDER_UNAVAILABLE: 503,
   INTERNAL_ERROR: 500,
 };
 

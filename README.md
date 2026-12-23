@@ -26,7 +26,7 @@ Local development only; no production deployment is authorized.
 npm install
 # disposable local PostgreSQL 17 on port 55433 (or: docker start cb-phase1)
 docker run -d --name cb-phase1 -e POSTGRES_PASSWORD=phase0 -e POSTGRES_DB=company_brain \
-  -p 55433:5432 postgres:17-alpine
+  -p 55433:5432 pgvector/pgvector:pg17
 bash scripts/prepare-test-db.sh  # migrates, bootstraps, writes tests/.env.test
 npm run typecheck
 npm test                        # vitest: integration tests against real PostgreSQL

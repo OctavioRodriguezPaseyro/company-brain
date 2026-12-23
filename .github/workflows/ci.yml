@@ -20,7 +20,7 @@ jobs:
         run: |
           docker run -d --name cb-phase1 \
             -e POSTGRES_PASSWORD=phase0 -e POSTGRES_DB=company_brain \
-            -p 55433:5432 postgres:17-alpine
+            -p 55433:5432 pgvector/pgvector:pg17
           for i in $(seq 1 30); do
             docker exec cb-phase1 pg_isready -U postgres >/dev/null 2>&1 && break
             sleep 1

@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import pg from 'pg';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/app.js';
+import { DeterministicEmbeddingProvider } from '../../src/services/embeddings.js';
 
 function loadEnv(): Record<string, string> {
   const env: Record<string, string> = {};
@@ -16,7 +17,11 @@ function loadEnv(): Record<string, string> {
 }
 
 export const env = loadEnv();
-export const app: FastifyInstance = buildApp(env.DATABASE_URL!);
+// The deterministic provider exercises the pipeline without any real model;
+// tests that need "no provider" build their own app instance.
+export const app: FastifyInstance = buildApp(env.DATABASE_URL!, {
+  embeddingProvider: new DeterministicEmbeddingProvider(),
+});
 export const admin = new pg.Pool({ connectionString: env.ADMIN_DATABASE_URL, max: 4 });
 
 export const ORG_ID = env.ORG_ID!;

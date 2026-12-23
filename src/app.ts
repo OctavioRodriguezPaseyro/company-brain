@@ -19,7 +19,16 @@ import {
 import { createManualSource, getSourceHealth, listSources, requestSourceRefresh } from './services/sources.js';
 import { issueToken, listTokens, revokeToken } from './services/tokens.js';
 import { registerMcp } from './mcp/server.js';
+import {
+  DeterministicEmbeddingProvider, DisabledEmbeddingProvider, semanticSearch, storeEmbedding,
+  type EmbeddingProvider,
+} from './services/embeddings.js';
 import { registerWebUi } from './web/routes.js';
+
+export interface AppOptions {
+  /** Optional model provider; retrieval works without one (OPS-015). */
+  embeddingProvider?: EmbeddingProvider;
+}
 
 type Handler = (client: PoolClient, identity: Identity, request: FastifyRequest) => Promise<unknown>;
 
@@ -99,7 +108,8 @@ const searchSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
 });
 
-export function buildApp(databaseUrl: string): FastifyInstance {
+export function buildApp(databaseUrl: string, options: AppOptions = {}): FastifyInstance {
+  const embeddingProvider = options.embeddingProvider ?? new DisabledEmbeddingProvider();
   const app = Fastify({
     // Structured JSON logs outside tests; credential-bearing fields are never logged (SEC-023).
     logger: process.env.NODE_ENV === 'test'
@@ -287,6 +297,35 @@ export function buildApp(databaseUrl: string): FastifyInstance {
   guarded('get', '/v1/knowledge', async (client, identity, request) => {
     const query = parse(searchSchema, request.query);
     return search(client, identity, query);
+  });
+
+  guarded('post', '/v1/knowledge/semantic-search', async (client, identity, request) => {
+    const body = parse(z.object({
+      query: z.string().min(1).max(500),
+      workspaceId: uuid.optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+    }), request.body);
+    const [vector] = await embeddingProvider.embed([body.query]);
+    return semanticSearch(client, identity, {
+      queryVector: vector!, model: embeddingProvider.model, workspaceId: body.workspaceId, limit: body.limit,
+    });
+  });
+
+  guarded('post', '/v1/knowledge/:id/embed', async (client, _identity, request) => {
+    const id = parse(z.object({ id: uuid }), request.params).id;
+    const item = await client.query(
+      `SELECT workspace_id, current_revision_id, status FROM knowledge_items WHERE knowledge_id=$1`, [id],
+    );
+    const row = item.rows[0];
+    if (!row) fail('NOT_FOUND', 'knowledge item not found');
+    if (!row.current_revision_id || row.status !== 'APPROVED') fail('CONFLICT', 'only approved knowledge can be embedded');
+    const revision = await client.query(`SELECT content FROM knowledge_revisions WHERE revision_id=$1`, [row.current_revision_id]);
+    const [vector] = await embeddingProvider.embed([String(revision.rows[0].content)]);
+    const stored = await storeEmbedding(client, _identity, {
+      revisionId: String(row.current_revision_id), workspaceId: String(row.workspace_id),
+      model: embeddingProvider.model, vector: vector!,
+    });
+    return { statusCode: 201, ...stored, model: embeddingProvider.model, revisionId: row.current_revision_id };
   });
 
   guarded('get', '/v1/knowledge/:id', async (client, _identity, request) => {
