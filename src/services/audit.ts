@@ -4,7 +4,7 @@ import type { Identity } from '../db.js';
 export interface AuditEventInput {
   action: string;
   targetType: string;
-  targetId: string;
+  targetId?: string;
   beforeHash?: string | null;
   afterHash?: string | null;
   metadata?: Record<string, unknown>;

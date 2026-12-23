@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { GLOBAL_WS, MEMBER_TOKEN, ORG_ID, OWNER_TOKEN, admin, api, uiLogin } from './helpers.js';
+import { GLOBAL_WS, MEMBER_TOKEN, ORG_ID, OWNER_TOKEN, admin, api, createEntity, uiLogin } from './helpers.js';
 
 const form = (payload: Record<string, string>) => new URLSearchParams(payload).toString();
 const FORM = { 'content-type': 'application/x-www-form-urlencoded' };
@@ -77,6 +77,63 @@ describe('admin screens (Phase 10)', () => {
     const member = await api('GET', '/ui/usage', undefined, undefined, { cookie: memberSession.cookie });
     expect(member.status).toBe(200);
     expect(member.body).toContain('require an administrator');
+  });
+
+  it('resolves an entity ambiguity without merging entities', async () => {
+    const alias = `Ambiguous ${randomUUID().slice(0, 8)}`;
+    const first = await createEntity(OWNER_TOKEN, GLOBAL_WS, alias);
+    const second = await createEntity(OWNER_TOKEN, GLOBAL_WS, alias);
+    expect((await api('POST', '/v1/entities/resolve', OWNER_TOKEN, { alias })).body.resolution).toBe('AMBIGUOUS');
+    const aliasHash = (await admin.query(
+      `SELECT alias_hash FROM entity_resolution_candidates WHERE raw_alias=$1 LIMIT 1`, [alias],
+    )).rows[0].alias_hash;
+
+    const session = await uiLogin(OWNER_TOKEN);
+    const page = await api('GET', '/ui/entities', undefined, undefined, { cookie: session.cookie });
+    expect(page.status).toBe(200);
+    expect(page.body).toContain(alias);
+
+    const resolved = await api('POST', '/ui/entities/resolve', undefined,
+      form({ csrf: session.csrf, aliasHash, entityId: first.entityId }), { ...FORM, cookie: session.cookie });
+    expect(resolved.status).toBe(303);
+
+    const candidates = await admin.query(
+      `SELECT status, resolved_to FROM entity_resolution_candidates WHERE alias_hash=$1`, [aliasHash]);
+    for (const candidate of candidates.rows) {
+      expect(candidate.status).toBe('RESOLVED');
+      expect(candidate.resolved_to).toBe(first.entityId);
+    }
+    const entities = await admin.query(
+      `SELECT status, merged_into_id FROM entities WHERE entity_id = ANY($1::uuid[])`, [[first.entityId, second.entityId]]);
+    for (const entity of entities.rows) {
+      expect(entity.status).toBe('ACTIVE');
+      expect(entity.merged_into_id).toBeNull();
+    }
+  });
+
+  it('denies ambiguity resolution to non-curators and supports dismissal', async () => {
+    const alias = `Ambiguous ${randomUUID().slice(0, 8)}`;
+    await createEntity(OWNER_TOKEN, GLOBAL_WS, alias);
+    await createEntity(OWNER_TOKEN, GLOBAL_WS, alias);
+    await api('POST', '/v1/entities/resolve', OWNER_TOKEN, { alias });
+    const aliasHash = (await admin.query(
+      `SELECT alias_hash FROM entity_resolution_candidates WHERE raw_alias=$1 LIMIT 1`, [alias],
+    )).rows[0].alias_hash;
+
+    const memberSession = await uiLogin(MEMBER_TOKEN);
+    const denied = await api('POST', '/ui/entities/resolve', undefined,
+      form({ csrf: memberSession.csrf, aliasHash, entityId: '00000000-0000-4000-8000-000000000000' }),
+      { ...FORM, cookie: memberSession.cookie });
+    // Not even the existence of the ambiguity is revealed to a non-curator.
+    expect(denied.status).toBe(404);
+
+    const ownerSession = await uiLogin(OWNER_TOKEN);
+    const dismissed = await api('POST', '/ui/entities/dismiss', undefined,
+      form({ csrf: ownerSession.csrf, aliasHash }), { ...FORM, cookie: ownerSession.cookie });
+    expect(dismissed.status).toBe(303);
+    const rows = await admin.query(
+      `SELECT status FROM entity_resolution_candidates WHERE alias_hash=$1`, [aliasHash]);
+    for (const row of rows.rows) expect(row.status).toBe('DISMISSED');
   });
 
   it('shows the permission matrix to administrators and denies others', async () => {

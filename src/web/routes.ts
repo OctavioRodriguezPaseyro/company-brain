@@ -8,6 +8,7 @@ import {
   issueAgentCredential, listAgents, revokeAgentCredential,
 } from '../services/agents.js';
 import { listAudit, verifyAuditChain } from '../services/audit.js';
+import { decideAmbiguity, listAmbiguities, listEntities } from '../services/entities.js';
 import { getKnowledge, listRevisions, modifyRevision, search } from '../services/knowledge.js';
 import { approve, getReviewTask, listReviewTasks, quarantine, reject, release } from '../services/reviews.js';
 import { badge, html, layout } from './html.js';
@@ -214,6 +215,56 @@ export function registerWebUi(app: FastifyInstance, pool: Pool): void {
     const body = (request.body ?? {}) as FormBody;
     await release(client, identity, id, body.securityRationale ?? '');
     return redirect(`/ui/knowledge/${id}`);
+  }));
+
+  app.get('/ui/entities', authed(async (identity, request, _reply, client) => {
+    const entities = await listEntities(client) as any[];
+    const ambiguities = await listAmbiguities(client) as any[];
+    const csrf = cookies(request)[CSRF_COOKIE] ?? '';
+    return page(200, {
+      title: 'Entities',
+      identity,
+      csrf,
+      body: html`<h1>Entities</h1>
+        <h2>Open ambiguities (${ambiguities.length})</h2>
+        ${ambiguities.length === 0 ? html`<p class="muted">No unresolved aliases.</p>` : ambiguities.map((a: any) => html`
+          <section>
+            <h3>“${a.raw_alias}”</h3>
+            <p class="muted">candidates: ${a.candidates.map((c: any) => c.entityName).join(', ')}</p>
+            <form method="post" action="/ui/entities/resolve">
+              <input type="hidden" name="csrf" value="${csrf}">
+              <input type="hidden" name="aliasHash" value="${a.alias_hash}">
+              <select name="entityId">
+                ${a.candidates.map((c: any) => html`<option value="${c.entityId}">${c.entityName} (${c.entityType})</option>`)}
+              </select>
+              <button type="submit">Resolve to this entity</button>
+            </form>
+            <form method="post" action="/ui/entities/dismiss">
+              <input type="hidden" name="csrf" value="${csrf}">
+              <input type="hidden" name="aliasHash" value="${a.alias_hash}">
+              <button type="submit">Dismiss</button>
+            </form>
+          </section>`)}
+        <h2>Entities (${entities.length})</h2>
+        <table>
+          <tr><th>Name</th><th>Type</th><th>Status</th></tr>
+          ${entities.map((e: any) => html`<tr><td>${e.canonical_name}</td><td>${e.type}</td><td>${badge(e.status)}</td></tr>`)}
+        </table>`,
+    });
+  }));
+
+  app.post('/ui/entities/resolve', authed(async (identity, request, _reply, client) => {
+    assertCsrf(request);
+    const body = (request.body ?? {}) as FormBody;
+    await decideAmbiguity(client, identity, body.aliasHash ?? '', { entityId: body.entityId ?? '' });
+    return redirect('/ui/entities');
+  }));
+
+  app.post('/ui/entities/dismiss', authed(async (identity, request, _reply, client) => {
+    assertCsrf(request);
+    const body = (request.body ?? {}) as FormBody;
+    await decideAmbiguity(client, identity, body.aliasHash ?? '', { dismiss: true });
+    return redirect('/ui/entities');
   }));
 
   app.get('/ui/agents', authed(async (identity, request, _reply, client) => {
