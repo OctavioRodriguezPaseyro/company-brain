@@ -156,4 +156,19 @@ describe('personal content lifecycle (CB-10)', () => {
     const other = await api('GET', `/v1/knowledge?query=${encodeURIComponent(marker)}`, REVIEWER_TOKEN);
     expect(other.body.results).toEqual([]);
   });
+
+  it('rejects non-human proposals in a personal workspace explicitly', async () => {
+    const agent = await api('POST', '/v1/agents', OWNER_TOKEN, {
+      name: `Personal agent ${unique('agent')}`, workspaceId: PERSONAL_WS, permissions: ['read', 'propose'],
+    });
+    expect(agent.status).toBe(201);
+    const credential = await api('POST', `/v1/agents/${agent.body.agentId}/credentials`, OWNER_TOKEN, { ttlDays: 1 });
+    expect(credential.status).toBe(201);
+
+    const proposal = await createProposal(credential.body.token, {
+      workspaceId: PERSONAL_WS, type: 'NOTE', evidence: false,
+    });
+    expect(proposal.status).toBe(403);
+    expect(proposal.body.error.message).toMatch(/personal content/);
+  });
 });

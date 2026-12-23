@@ -169,13 +169,19 @@ export async function createProposal(
 ): Promise<{ value: ProposalResult; status: number; replayed: boolean }> {
   const initialStatus = options.initialStatus ?? 'PENDING_REVIEW';
   const access = await client.query(
-    `SELECT w.kind, has_permission('propose', w.workspace_id) OR has_permission('create', w.workspace_id) AS may_propose
+    `SELECT w.kind,
+            has_permission('propose', w.workspace_id) OR has_permission('create', w.workspace_id) AS may_propose
        FROM workspaces w WHERE w.workspace_id=$1 AND can_read_workspace(w.workspace_id)`,
     [input.workspaceId],
   );
   if (access.rowCount === 0) fail('NOT_FOUND', 'workspace not found');
   if (!access.rows[0].may_propose) fail('FORBIDDEN', 'propose permission required');
-  // Personal-scope rows are only visible to their owner (RLS requires the column to match).
+  // Personal-scope rows are visible only to their owner (p_items), so a
+  // non-human actor cannot own them: reject explicitly instead of failing the
+  // owner_user_id foreign key (CB-19).
+  if (access.rows[0].kind === 'PERSONAL' && identity.actorType !== 'USER') {
+    fail('FORBIDDEN', 'personal content can only be proposed by its owner');
+  }
   const ownerUserId = access.rows[0].kind === 'PERSONAL' ? identity.actorId : null;
 
   const language = input.language ?? 'en';
