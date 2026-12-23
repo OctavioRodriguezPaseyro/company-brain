@@ -93,6 +93,15 @@ describe('agents: registry and credential lifecycle (Phase 4 P4-1)', () => {
     expect(res.status).toBe(409);
   });
 
+  it('does not let an agent manage its own credentials', async () => {
+    const agentId = await registerAgent();
+    const issued = await issue(agentId);
+    const selfIssue = await api('POST', `/v1/agents/${agentId}/credentials`, issued.token, {});
+    expect(selfIssue.status).toBe(403);
+    const selfRevoke = await api('POST', `/v1/agents/${agentId}/credentials/${issued.credentialId}/revoke`, issued.token);
+    expect(selfRevoke.status).toBe(403);
+  });
+
   it('hides agents and credentials from other organizations', async () => {
     const agentId = await registerAgent();
     const other = await api('GET', `/v1/agents/${agentId}/effective-access`, (await import('./helpers.js')).OTHER_TOKEN);

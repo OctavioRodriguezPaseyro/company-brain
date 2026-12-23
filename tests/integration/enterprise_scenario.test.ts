@@ -114,6 +114,12 @@ describe('CareCo enterprise scenario', () => {
     // Q5: permissions - ops and HR people cannot read each other's workspaces
     say('Q5', 'workspace isolation between ops and HR');
     const hrItem = await propose(hrUser.token, hrWs, 'NOTE', `HR note ${marker}`, `Salary bands. ${marker}`);
+    // Pending drafts are review material; approve it as a fixture first.
+    await admin.query('BEGIN');
+    await admin.query(`SELECT set_config('app.approval_helper','on',true)`);
+    await admin.query(`UPDATE knowledge_revisions SET status='APPROVED' WHERE revision_id=$1`, [hrItem.revisionId]);
+    await admin.query(`UPDATE knowledge_items SET current_revision_id=$1, status='APPROVED' WHERE knowledge_id=$2`, [hrItem.revisionId, hrItem.knowledgeId]);
+    await admin.query('COMMIT');
     expect((await api('GET', `/v1/knowledge/${hrItem.knowledgeId}`, opsUser.token)).status).toBe(404);
     expect((await api('GET', `/v1/knowledge/${hrItem.knowledgeId}`, hrUser.token)).status).toBe(200);
 

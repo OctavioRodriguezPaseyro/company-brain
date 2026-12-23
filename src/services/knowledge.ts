@@ -649,6 +649,12 @@ export async function getKnowledge(client: PoolClient, knowledgeId: string): Pro
   );
   const row = item.rows[0];
   if (!row) fail('NOT_FOUND', 'knowledge item not found');
+  // Drafts and quarantined content are review material, not retrievable
+  // knowledge (04 §3, 07 §2). Same answer as a missing id: no existence leak.
+  if (!['APPROVED', 'STALE'].includes(String(row.status))) {
+    const mayReview = await client.query(`SELECT has_permission('review', $1) AS allowed`, [row.workspace_id]);
+    if (!mayReview.rows[0]?.allowed) fail('NOT_FOUND', 'knowledge item not found');
+  }
   const revisionId = row.current_revision_id;
   let revision = null;
   if (revisionId) {

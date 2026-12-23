@@ -33,6 +33,12 @@ describe('AC-7 tenant, workspace and personal isolation', () => {
     expect((await api('GET', `/v1/knowledge/${proposal.body.knowledgeId}`, OWNER_TOKEN)).status).toBe(404);
   });
 
+  it('hides drafts and quarantined material from readers without review permission', async () => {
+    const proposal = await createProposal(OWNER_TOKEN, { type: 'NOTE' });
+    expect((await api('GET', `/v1/knowledge/${proposal.body.knowledgeId}`, MEMBER_TOKEN)).status).toBe(404);
+    expect((await api('GET', `/v1/knowledge/${proposal.body.knowledgeId}`, REVIEWER_TOKEN)).status).toBe(200);
+  });
+
   it('hides a workspace-scoped item from non-members of that workspace', async () => {
     const workspaceId = await createWorkspace({ kind: 'PROJECT', name: unique('Private project') });
     await addWorkspaceMember(workspaceId, await userId(OWNER_TOKEN), 'WORKSPACE_ADMIN');

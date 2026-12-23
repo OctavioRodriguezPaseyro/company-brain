@@ -118,6 +118,14 @@ export async function seedActor(options: {
 export async function seedActorToken(actorType: 'AGENT' | 'SERVICE' | 'SYSTEM'): Promise<string> {
   const token = `cbk_${randomBytes(32).toString('base64url')}`;
   const actorId = randomUUID();
+  if (actorType === 'AGENT') {
+    // AGENT tokens must correspond to a live agent row to authenticate.
+    await admin.query(
+      `INSERT INTO agents(agent_id, organization_id, name, owner_user_id)
+       VALUES ($1,$2,$3,(SELECT user_id FROM users WHERE email='owner@company.test'))`,
+      [actorId, ORG_ID, `seed agent ${actorId.slice(0, 8)}`],
+    );
+  }
   await admin.query(
     `INSERT INTO api_tokens(organization_id, actor_type, actor_id, token_prefix, token_hash, scopes, expires_at)
      VALUES ($1,$2,$3,$4,$5,'["*"]'::jsonb, now() + interval '1 day')`,

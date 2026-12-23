@@ -82,12 +82,27 @@ export interface IssuedCredential {
  * Issues one opaque agent credential. The plaintext is returned once; only the
  * SHA-256 hash and a display prefix are stored.
  */
+/**
+ * Credentials are managed by humans only: the agent itself can never mint or
+ * revoke its own credentials (audit CB-02).
+ */
+async function assertMayManageAgent(client: PoolClient, identity: Identity, agentId: string): Promise<void> {
+  if (identity.actorType !== 'USER') fail('FORBIDDEN', 'only human users may manage agent credentials');
+  const allowed = await client.query(
+    `SELECT (EXISTS (SELECT 1 FROM agents WHERE agent_id=$1 AND owner_user_id=$2)
+             OR has_permission('revoke', NULL)) AS allowed`,
+    [agentId, identity.actorId],
+  );
+  if (!allowed.rows[0]?.allowed) fail('FORBIDDEN', 'agent management requires the owner or an administrator');
+}
+
 export async function issueAgentCredential(
   client: PoolClient,
   identity: Identity,
   agentId: string,
   ttlDays: number,
 ): Promise<IssuedCredential> {
+  await assertMayManageAgent(client, identity, agentId);
   const agent = await client.query(`SELECT agent_id, status FROM agents WHERE agent_id=$1`, [agentId]);
   if (!agent.rows[0]) fail('NOT_FOUND', 'agent not found');
   if (agent.rows[0].status !== 'ACTIVE') fail('CONFLICT', 'agent is not active');
@@ -142,6 +157,7 @@ export async function revokeAgentCredential(
   agentId: string,
   credentialId: string,
 ): Promise<{ credentialId: string; revoked: true }> {
+  await assertMayManageAgent(client, identity, agentId);
   const result = await client.query(
     `UPDATE agent_credentials SET revoked_at=now()
       WHERE credential_id=$1 AND agent_id=$2 AND organization_id=$3 AND revoked_at IS NULL`,

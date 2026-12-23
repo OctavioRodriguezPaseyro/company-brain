@@ -72,10 +72,12 @@ describe('personal content encryption (Phase 5 core)', () => {
     const b = await openActor({ organizationId: ORG_ID, actorType: 'USER', actorId: actor.userId });
     const pa = ensureUserKey(a.client, actor.userId);
     const pb = ensureUserKey(b.client, actor.userId);
+    // The row-lock winner must commit first; which one wins is not deterministic.
+    const winner = await Promise.race([pa.then(() => 'a' as const), pb.then(() => 'b' as const)]);
+    await (winner === 'a' ? a.commit() : b.commit());
     const ka = await pa;
-    await a.commit();
     const kb = await pb;
-    await b.commit();
+    await (winner === 'a' ? b.commit() : a.commit());
     expect(ka).toBe(kb);
     const stored = await admin.query('SELECT key_id FROM users WHERE user_id=$1', [actor.userId]);
     expect(stored.rows[0].key_id).toBe(ka);

@@ -7,7 +7,9 @@ RUN apk add --no-cache poppler-utils
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
-RUN npm ci
+# The entrypoint runs the TypeScript scripts with tsx, so dev deps are required
+# in the image (audit CB-04: a production-only install is not runnable).
+RUN npm ci --include=dev
 COPY tsconfig.json ./
 COPY src ./src
 COPY scripts ./scripts
