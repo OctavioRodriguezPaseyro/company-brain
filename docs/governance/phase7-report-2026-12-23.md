@@ -12,7 +12,8 @@ pgvector 1.0.0. `npm run typecheck`: clean.
 |---|---|---|
 | P7-1 Provider interface | `EmbeddingProvider` contract, `DisabledEmbeddingProvider` (retrieval still works lexically, `OPS-015`), `DeterministicEmbeddingProvider` (dependency-free bag-of-words vectors for pipeline/isolation tests - never a quality claim) | `embeddings.test.ts` |
 | P7-2 Embeddings table | Migration 012: `knowledge_embeddings` (design 03 §10), forced RLS on organization + readable workspace, unique `(revision_id, model)`, workspace/model index. **No ANN index** (`ADR-008`). | `ac01_migrations.test.ts` |
-| P7-4 Exact semantic retrieval | `POST /v1/knowledge/semantic-search`: nearest neighbours are computed only over the authorized set (RLS before `ORDER BY`/`LIMIT`); `POST /v1/knowledge/:id/embed` stores an approved revision's vector with a `curate` permission check and upserts per model | `embeddings.test.ts` (7) |
+| P7-4 Exact semantic retrieval | `POST /v1/knowledge/semantic-search`: nearest neighbours are computed only over the authorized set (RLS before `ORDER BY`/`LIMIT`); `POST /v1/knowledge/:id/embed` stores an approved revision's vector with a `curate` permission check and upserts per model | `embeddings.test.ts` (8) |
+| P7-3 Embedding jobs (partial) | `embed_revision` worker job: embeds an approved revision as SERVICE, skips sealed personal content, no-op without a provider; `EMBEDDING_PROVIDER=deterministic` for dev. Auto-enqueue on approval is an open policy decision. Worker handlers moved to `src/worker-handlers.ts` so tests run the real ones. | `embeddings.test.ts` |
 
 Isolation evidence: an approved, embedded private personal item never appears in
 another actor's results; another organization sees zero embeddings in SQL; a

@@ -44,6 +44,13 @@ export class DeterministicEmbeddingProvider implements EmbeddingProvider {
   }
 }
 
+/** Deterministic provider only when explicitly configured; never a default. */
+export function embeddingProviderFromEnv(env: NodeJS.ProcessEnv = process.env): EmbeddingProvider {
+  return env.EMBEDDING_PROVIDER === 'deterministic'
+    ? new DeterministicEmbeddingProvider()
+    : new DisabledEmbeddingProvider();
+}
+
 const toVectorLiteral = (vector: number[]): string => `[${vector.join(',')}]`;
 
 export async function storeEmbedding(
@@ -51,8 +58,11 @@ export async function storeEmbedding(
   identity: Identity,
   input: { revisionId: string; workspaceId: string; model: string; vector: number[] },
 ): Promise<{ embeddingId: string }> {
-  const allowed = await client.query(`SELECT has_permission('curate', $1) AS allowed`, [input.workspaceId]);
-  if (!allowed.rows[0]?.allowed) fail('FORBIDDEN', 'curate permission required');
+  // The worker (SERVICE) may materialize derived embeddings; humans need curate.
+  if (identity.actorType !== 'SERVICE') {
+    const allowed = await client.query(`SELECT has_permission('curate', $1) AS allowed`, [input.workspaceId]);
+    if (!allowed.rows[0]?.allowed) fail('FORBIDDEN', 'curate permission required');
+  }
   const result = await client.query(
     `INSERT INTO knowledge_embeddings(embedding_id, organization_id, workspace_id, revision_id, model, embedding)
      VALUES ($1,$2,$3,$4,$5,$6::vector)

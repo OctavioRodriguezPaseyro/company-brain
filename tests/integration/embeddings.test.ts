@@ -1,9 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app.js';
 import { DeterministicEmbeddingProvider, DisabledEmbeddingProvider } from '../../src/services/embeddings.js';
+import { enqueueJob, processNextJob } from '../../src/services/jobs.js';
+import { buildJobHandlers } from '../../src/worker-handlers.js';
 import {
   GLOBAL_WS, MEMBER_TOKEN, ORG_ID, OTHER_TOKEN, OWNER_TOKEN, PERSONAL_WS,
-  admin, api, asRuntime, contextFor, createApprovedItem, env,
+  admin, api, asCommitted, asRuntime, contextFor, createApprovedItem, env,
 } from './helpers.js';
 
 async function embed(token: string, knowledgeId: string) {
@@ -97,6 +100,29 @@ describe('embeddings and semantic retrieval (Phase 7 P7-1/P7-2/P7-4)', () => {
     );
     const res = await api('POST', '/v1/knowledge/semantic-search', OWNER_TOKEN, { query: 'model scoped' });
     expect(res.body.results.map((r: any) => r.knowledge_id)).not.toContain(item.knowledgeId);
+  });
+
+  it('embeds an approved revision through the real worker job handler', async () => {
+    const item = await createApprovedItem(OWNER_TOKEN, { type: 'NOTE', content: 'job embedded content' });
+    const owner = await contextFor(OWNER_TOKEN);
+    const ownerIdentity = { ...owner, scopes: ['*'], requestId: randomUUID() };
+    const job = await asCommitted(owner, (c) =>
+      enqueueJob(c, ownerIdentity, 'embed_revision', { revisionId: item.revisionId }, { idempotencyKey: randomUUID() }));
+    const service = {
+      organizationId: ORG_ID, actorType: 'SERVICE' as const,
+      actorId: '00000000-0000-4000-8000-0000000000a1', scopes: [], requestId: randomUUID(),
+    };
+    const handlers = buildJobHandlers({ embeddingProvider: new DeterministicEmbeddingProvider() });
+    for (let i = 0; i < 25; i++) {
+      const row = await admin.query('SELECT status FROM jobs WHERE job_id=$1', [job.jobId]);
+      if (row.rows[0].status !== 'QUEUED') break;
+      await asCommitted({ organizationId: ORG_ID, actorType: 'SERVICE', actorId: service.actorId }, (c) =>
+        processNextJob(c, service, `embed-test:${randomUUID()}`, handlers));
+    }
+    const status = await admin.query('SELECT status FROM jobs WHERE job_id=$1', [job.jobId]);
+    expect(status.rows[0].status).toBe('SUCCEEDED');
+    const rows = await admin.query('SELECT count(*)::int AS n FROM knowledge_embeddings WHERE revision_id=$1', [item.revisionId]);
+    expect(rows.rows[0].n).toBe(1);
   });
 
   it('returns PROVIDER_UNAVAILABLE without an embedding provider, keeping lexical search', async () => {
