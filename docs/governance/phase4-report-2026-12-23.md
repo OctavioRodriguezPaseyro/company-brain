@@ -1,0 +1,35 @@
+# Phase 4 status report - 2026-12-23
+
+**Charter:** `phase4-implementation.md`.
+**Status: IN PROGRESS.** P4-1 and P4-2 implemented; P4-3, P4-4 remain; P4-5 (OAuth) is
+deferred pending the owner decision `OQ-004`.
+
+## 1. Executed and passed
+
+`npx vitest run`: 29 files, 159 tests, all passing against real PostgreSQL 17.
+`npm run typecheck`: clean.
+
+| Slice | What landed | Tests |
+|---|---|---|
+| P4-1 Agent registry and credentials | `/v1/agents` registry, credential issuance/rotation/revocation, effective access, forbidden-scope rejection, 24h overlap check, hash-at-rest; migration 010 extends `authenticate_token` to `agent_credentials` and adds the missing `agents` INSERT policy | `agents.test.ts` (8) |
+| P4-2 MCP server, read tools | `POST /mcp` JSON-RPC: `initialize` (pinned protocol `2026-07-28`, bootstrap instructions), notifications, `tools/list`, `tools/call`; exactly the six read tools (`search_knowledge`, `get_knowledge`, `get_related`, `get_source`, `get_workspace_context`, `check_freshness`); per-call audit event; errors as `isError` content with safe codes | `mcp.test.ts` (10) |
+
+## 2. Defects found and fixed
+
+| ID | Defect | Fix |
+|---|---|---|
+| `P4-001` | `authenticate_token` only read `api_tokens`, so agent credentials could never authenticate | Migration 010 unions `agent_credentials` (active agent, unexpired, unrevoked) |
+| `P4-002` | No INSERT path for `agents`: the new row is invisible to `can_read_agent()` in its own WITH CHECK | Migration 010 adds a scoped INSERT policy |
+| `P4-003` | `redactForLog` truncated text, so it could not be reused to redact tool output | Split `redactSecrets` (no truncation) from `redactForLog` |
+
+## 3. Deviations
+
+- **MCP authorization (P4-5, OAuth 2.1):** deferred until `OQ-004`; the server accepts the project's opaque bearer tokens, which is the token MVP the plan allows. Recorded for the final Phase 4 report.
+- `agent_credentials.key_id` is a generated placeholder until the Phase 5 KMS integration exists (the column references an external key store).
+- `get_workspace_context` requires `workspaceId` in this MVP because tokens are not workspace-bound.
+
+## 4. Remaining
+
+P4-3 budgets/rate limits/loop detection/kill switches, P4-4 MCP write tools
+(`propose_knowledge`, `propose_update`, `propose_relationship`, `report_conflict`,
+`request_verification`), and P4-5 once `OQ-004` is decided.

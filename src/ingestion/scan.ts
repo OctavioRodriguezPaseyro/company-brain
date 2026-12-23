@@ -74,10 +74,14 @@ export function shouldQuarantine(signals: SuspiciousSignal[]): boolean {
   return signals.some((signal) => signal.severity === 'HIGH');
 }
 
-/** Removes secret-like strings and personal identifiers before anything is logged. */
-export function redactForLog(text: string, maxChars = 500): string {
+/** Removes secret-like strings and personal identifiers from text. */
+export function redactSecrets(text: string): string {
   return text
     .replace(/\b(cbk_|sk_|pk_|ghp_|gho_|AKIA)[A-Za-z0-9_-]{8,}/g, '[REDACTED_TOKEN]')
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[REDACTED_EMAIL]')
-    .slice(0, maxChars);
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[REDACTED_EMAIL]');
+}
+
+/** Removes secret-like strings and personal identifiers before anything is logged. */
+export function redactForLog(text: string, maxChars = 500): string {
+  return redactSecrets(text).slice(0, maxChars);
 }
