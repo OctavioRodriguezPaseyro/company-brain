@@ -33,13 +33,15 @@ describe('MCP server: read-only tools (Phase 4 P4-2)', () => {
     expect(note.status).toBe(202);
   });
 
-  it('lists exactly the read tools and nothing that can decide a review', async () => {
+  it('lists the read and write tools and nothing that can decide a review', async () => {
     const res = await rpc(OWNER_TOKEN, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
     const names: string[] = res.body.result.tools.map((t: any) => t.name).sort();
     expect(names).toEqual([
-      'check_freshness', 'get_knowledge', 'get_related', 'get_source', 'get_workspace_context', 'search_knowledge',
+      'check_freshness', 'get_knowledge', 'get_related', 'get_source', 'get_workspace_context',
+      'propose_knowledge', 'propose_relationship', 'propose_update', 'report_conflict', 'search_knowledge',
     ]);
     expect(names.some((name) => /approve|quarantine|release|revoke|erase|delete/.test(name))).toBe(false);
+    for (const tool of res.body.result.tools) expect(tool.inputSchema).toBeTruthy();
   });
 
   it('searches approved knowledge', async () => {

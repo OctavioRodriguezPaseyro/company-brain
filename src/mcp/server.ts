@@ -4,10 +4,14 @@ import { z } from 'zod';
 import type { Identity } from '../db.js';
 import { withActor } from '../db.js';
 import { HttpError } from '../errors.js';
+import { fingerprint } from '../hash.js';
 import { parseDocument } from '../ingestion/parsers/index.js';
 import { redactSecrets } from '../ingestion/scan.js';
 import { writeAuditEvent } from '../services/audit.js';
-import { getKnowledge, listRevisions, search } from '../services/knowledge.js';
+import { reportConflict } from '../services/conflicts.js';
+import { createProposal, getKnowledge, listRevisions, proposeUpdate, search } from '../services/knowledge.js';
+import { assertAgentMayRun, assertNoLoop, reserveToolCall, withAgentConcurrency } from '../services/limits.js';
+import { proposeRelationship } from '../services/relationships.js';
 import { segmentPassages } from '../text.js';
 
 /** Pinned MCP revision; older revisions are accepted via the header, behavior is this one. */
@@ -260,6 +264,144 @@ export function readTools(): Tool[] {
   ];
 }
 
+const claimInput = z.object({
+  subjectAlias: z.string().min(1),
+  predicate: z.string().regex(/^[a-z_]{2,60}$/),
+  objectKind: z.enum(['ENTITY', 'NUMBER', 'STRING', 'DATE', 'BOOLEAN', 'DATETIME']),
+  objectAlias: z.string().optional(),
+  objectLiteral: z.record(z.string(), z.unknown()).optional(),
+  polarity: z.enum(['ASSERT', 'DENY']).optional(),
+  assertionMode: z.enum(['FACTUAL', 'HYPOTHETICAL', 'NEGATED_REPORT']).optional(),
+  qualifiers: z.record(z.string(), z.unknown()).optional(),
+  validFrom: z.string().datetime().nullable().optional(),
+  validUntil: z.string().datetime().nullable().optional(),
+});
+const evidenceInput = z.object({
+  sourceRevisionId: z.string().uuid(),
+  locator: z.record(z.string(), z.unknown()),
+  quote: z.string().min(1),
+  extractionMethod: z.enum(['HUMAN', 'CONNECTOR', 'RULE', 'LLM']).optional(),
+});
+
+/** Write tools (08 §4.8-§4.11): every one requires an idempotency key. */
+export function writeTools(): Tool[] {
+  return [
+    tool('propose_knowledge',
+      'Submit new knowledge for human review. Never approves anything: the result stays PENDING_REVIEW or QUARANTINED.',
+      {
+        type: 'object',
+        properties: {
+          idempotencyKey: uuidProp, workspaceId: uuidProp,
+          type: { type: 'string', enum: ['FACT', 'NOTE', 'PLAYBOOK', 'DECISION'] },
+          title: { type: 'string' }, content: { type: 'string' },
+          claims: { type: 'array', items: { type: 'object' } },
+          evidence: { type: 'array', items: { type: 'object' } },
+          entityMentions: stringArray,
+        },
+        required: ['idempotencyKey', 'workspaceId', 'type', 'title', 'content'],
+      },
+      async (client, identity, args) => {
+        const input = z.object({
+          idempotencyKey: z.string().uuid(),
+          workspaceId: z.string().uuid(),
+          type: z.enum(['FACT', 'NOTE', 'PLAYBOOK', 'DECISION']),
+          title: z.string().min(1).max(500),
+          content: z.string().min(1).max(100_000),
+          structured: z.record(z.string(), z.unknown()).optional(),
+          language: z.string().min(2).max(10).optional(),
+          validFrom: z.string().datetime().nullable().optional(),
+          validUntil: z.string().datetime().nullable().optional(),
+          claims: z.array(claimInput).optional(),
+          evidence: z.array(evidenceInput).optional(),
+          entityMentions: z.array(z.string()).optional(),
+        }).parse(args);
+        const result = await createProposal(client, identity, input, input.idempotencyKey);
+        return result.value;
+      }),
+
+    tool('propose_update',
+      'Submit a corrected revision of an existing knowledge item for review (CAS on the current revision).',
+      {
+        type: 'object',
+        properties: {
+          idempotencyKey: uuidProp, knowledgeId: uuidProp,
+          expectedCurrentRevisionId: { ...uuidProp, nullable: true },
+          title: { type: 'string' }, content: { type: 'string' }, reason: { type: 'string' },
+        },
+        required: ['idempotencyKey', 'knowledgeId', 'expectedCurrentRevisionId', 'reason'],
+      },
+      async (client, identity, args) => {
+        const input = z.object({
+          idempotencyKey: z.string().uuid(),
+          knowledgeId: z.string().uuid(),
+          expectedCurrentRevisionId: z.string().uuid().nullable(),
+          title: z.string().min(1).max(500).optional(),
+          content: z.string().min(1).max(100_000).optional(),
+          structured: z.record(z.string(), z.unknown()).optional(),
+          language: z.string().min(2).max(10).optional(),
+          validFrom: z.string().datetime().nullable().optional(),
+          validUntil: z.string().datetime().nullable().optional(),
+          claims: z.array(claimInput).optional(),
+          evidence: z.array(evidenceInput).optional(),
+          entityMentions: z.array(z.string()).optional(),
+          reason: z.string().min(1).max(2000),
+        }).parse(args);
+        return proposeUpdate(client, identity, input, input.idempotencyKey);
+      }),
+
+    tool('propose_relationship',
+      'Propose a relationship between two knowledge items or entities; it stays PROPOSED until a human approves it.',
+      {
+        type: 'object',
+        properties: {
+          idempotencyKey: uuidProp,
+          from: { type: 'object', properties: { kind: { type: 'string', enum: ['KNOWLEDGE', 'ENTITY'] }, id: uuidProp }, required: ['kind', 'id'] },
+          to: { type: 'object', properties: { kind: { type: 'string', enum: ['KNOWLEDGE', 'ENTITY'] }, id: uuidProp }, required: ['kind', 'id'] },
+          relationType: { type: 'string' },
+          rationale: { type: 'string' },
+        },
+        required: ['idempotencyKey', 'from', 'to', 'relationType'],
+      },
+      async (client, identity, args) => {
+        const input = z.object({
+          idempotencyKey: z.string().uuid(),
+          from: z.object({ kind: z.enum(['KNOWLEDGE', 'ENTITY']), id: z.string().uuid() }),
+          to: z.object({ kind: z.enum(['KNOWLEDGE', 'ENTITY']), id: z.string().uuid() }),
+          relationType: z.enum(['DERIVED_FROM', 'SUPPORTED_BY', 'CONTRADICTS', 'SUPERSEDES', 'APPLIES_TO', 'DEPENDS_ON', 'RELATED_TO', 'REPLACES']),
+          rationale: z.string().max(2000).optional(),
+        }).parse(args);
+        const result = await proposeRelationship(client, identity, {
+          fromKind: input.from.kind, fromId: input.from.id,
+          toKind: input.to.kind, toId: input.to.id,
+          relationType: input.relationType, rationale: input.rationale,
+        }, input.idempotencyKey);
+        return result.value;
+      }),
+
+    tool('report_conflict',
+      'Record a conflict between claims or revisions. Changes no claim; duplicate reports return the existing conflict.',
+      {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['CONTRADICTION', 'DUPLICATE', 'STALE_EVIDENCE', 'AMBIGUOUS_ENTITY'] },
+          claimIds: { type: 'array', items: uuidProp },
+          revisionIds: { type: 'array', items: uuidProp },
+          description: { type: 'string' },
+        },
+        required: ['kind', 'description'],
+      },
+      async (client, identity, args) => {
+        const input = z.object({
+          kind: z.enum(['CONTRADICTION', 'DUPLICATE', 'STALE_EVIDENCE', 'AMBIGUOUS_ENTITY']),
+          claimIds: z.array(z.string().uuid()).optional(),
+          revisionIds: z.array(z.string().uuid()).optional(),
+          description: z.string().min(1).max(2000),
+        }).parse(args);
+        return reportConflict(client, identity, input);
+      }),
+  ];
+}
+
 interface JsonRpcMessage {
   jsonrpc?: string;
   id?: string | number | null;
@@ -273,7 +415,7 @@ function rpcError(id: JsonRpcMessage['id'], code: number, message: string) {
 
 /** Minimal MCP server: JSON-RPC over HTTP, JSON responses, tools only. */
 export function registerMcp(app: FastifyInstance, pool: Pool): void {
-  const tools = readTools();
+  const tools = [...readTools(), ...writeTools()];
 
   app.post('/mcp', async (request, reply) => {
     const identity = (request as FastifyRequest & { identity?: Identity }).identity;
@@ -305,16 +447,32 @@ export function registerMcp(app: FastifyInstance, pool: Pool): void {
           const tool = tools.find((t) => t.name === message.params?.name);
           if (!tool) return rpcError(message.id, -32602, 'unknown tool');
           const args = message.params?.arguments ?? {};
+          const argFingerprint = fingerprint({ tool: tool.name, args });
           try {
-            const result = await withActor(pool, identity, async (client) => {
+            const outcome = await withAgentConcurrency(identity, () => withActor(pool, identity, async (client) => {
+              // Kill switches act before authorization and side effects (08 §8.2).
+              await assertAgentMayRun(client, identity);
+              if (identity.actorType === 'AGENT'
+                  && await assertNoLoop(client, identity, tool.name, argFingerprint)) {
+                // Returned, not thrown: the circuit-open audit event must commit.
+                return { tripped: true as const };
+              }
+              await reserveToolCall(client, identity, { tokens: Math.ceil(JSON.stringify(args).length / 4) });
               const value = await tool.handle(client, identity, args);
-              // Every tool call is audited by name and actor, never by content.
+              // Audited by name, actor and argument fingerprint; never by content.
               await writeAuditEvent(client, identity, {
                 action: `tool.${tool.name}`, targetType: 'TOOL', targetId: identity.actorId,
+                metadata: { fingerprint: argFingerprint },
               });
-              return value;
-            });
-            return respond({ content: [{ type: 'text', text: JSON.stringify(result) }] });
+              return { tripped: false as const, value };
+            }));
+            if (outcome.tripped) {
+              return respond({
+                content: [{ type: 'text', text: JSON.stringify({ error: 'RATE_LIMITED', message: 'circuit open for 60 seconds' }) }],
+                isError: true,
+              });
+            }
+            return respond({ content: [{ type: 'text', text: JSON.stringify(outcome.value) }] });
           } catch (error) {
             const err = error as HttpError;
             const code = typeof err.code === 'string' ? err.code : 'INTERNAL_ERROR';

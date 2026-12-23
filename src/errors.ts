@@ -8,6 +8,9 @@ export type ErrorCode =
   | 'IDEMPOTENCY_CONFLICT'
   | 'REVIEW_REQUIRED'
   | 'RATE_LIMITED'
+  | 'QUOTA_EXCEEDED'
+  | 'ORG_KILL_SWITCH'
+  | 'AGENT_SUSPENDED'
   | 'INTERNAL_ERROR';
 
 const STATUS: Record<ErrorCode, number> = {
@@ -20,6 +23,9 @@ const STATUS: Record<ErrorCode, number> = {
   IDEMPOTENCY_CONFLICT: 409,
   REVIEW_REQUIRED: 202,
   RATE_LIMITED: 429,
+  QUOTA_EXCEEDED: 429,
+  ORG_KILL_SWITCH: 403,
+  AGENT_SUSPENDED: 403,
   INTERNAL_ERROR: 500,
 };
 

@@ -32,13 +32,17 @@ describe('AC-11 audit events are append-only and hash-chained', () => {
     expect(count).toBeGreaterThan(2);
   });
 
-  it('shows audit events only to actors with audit permission', async () => {
+  it('shows the whole history to audit roles and only its own events to other actors', async () => {
     const owner = await api('GET', '/v1/audit', OWNER_TOKEN);
     expect(owner.status).toBe(200);
     expect(owner.body.events.length).toBeGreaterThan(0);
+
+    const memberId = (await contextFor(MEMBER_TOKEN)).actorId;
     const member = await api('GET', '/v1/audit', MEMBER_TOKEN);
     expect(member.status).toBe(200);
-    expect(member.body.events).toEqual([]);
+    for (const event of member.body.events) expect(event.actor_id).toBe(memberId);
+    // It never sees other actors' events.
+    expect(member.body.events.some((e: any) => e.actor_id !== memberId)).toBe(false);
   });
 
   it('rejects updates and deletes even for an audit-permitted actor', async () => {

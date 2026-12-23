@@ -1,18 +1,20 @@
 # Phase 4 status report - 2026-12-23
 
 **Charter:** `phase4-implementation.md`.
-**Status: IN PROGRESS.** P4-1 and P4-2 implemented; P4-3, P4-4 remain; P4-5 (OAuth) is
-deferred pending the owner decision `OQ-004`.
+**Status: IN PROGRESS.** P4-1, P4-2 and P4-3 implemented; P4-4 is implemented except
+`request_verification`; P4-5 (OAuth) is deferred pending the owner decision `OQ-004`.
 
 ## 1. Executed and passed
 
-`npx vitest run`: 29 files, 159 tests, all passing against real PostgreSQL 17.
+`npx vitest run`: 30 files, 168 tests, all passing against real PostgreSQL 17.
 `npm run typecheck`: clean.
 
 | Slice | What landed | Tests |
 |---|---|---|
 | P4-1 Agent registry and credentials | `/v1/agents` registry, credential issuance/rotation/revocation, effective access, forbidden-scope rejection, 24h overlap check, hash-at-rest; migration 010 extends `authenticate_token` to `agent_credentials` and adds the missing `agents` INSERT policy | `agents.test.ts` (8) |
-| P4-2 MCP server, read tools | `POST /mcp` JSON-RPC: `initialize` (pinned protocol `2026-07-28`, bootstrap instructions), notifications, `tools/list`, `tools/call`; exactly the six read tools (`search_knowledge`, `get_knowledge`, `get_related`, `get_source`, `get_workspace_context`, `check_freshness`); per-call audit event; errors as `isError` content with safe codes | `mcp.test.ts` (10) |
+| P4-2 MCP server, read tools | `POST /mcp` JSON-RPC: `initialize` (pinned protocol `2026-07-28`, bootstrap instructions), notifications, `tools/list`, `tools/call`; the six read tools (`search_knowledge`, `get_knowledge`, `get_related`, `get_source`, `get_workspace_context`, `check_freshness`); per-call audit event; errors as `isError` content with safe codes | `mcp.test.ts` (10) |
+| P4-3 Limits, circuits, kill switches | `usage_counters` reservation per minute/day, `RATE_LIMITED` with retry hint, `QUOTA_EXCEEDED`, five-identical-call circuit with committed `agent.circuit_open` audit, per-agent concurrency cap 4, organization kill switch and suspended-agent rejection | `mcp_write.test.ts` (5) |
+| P4-4 MCP write tools | `propose_knowledge` (idempotent), `propose_update` (CAS corrective revision), `propose_relationship`, `report_conflict` (payload-hash dedupe) | `mcp_write.test.ts` (4) |
 
 ## 2. Defects found and fixed
 

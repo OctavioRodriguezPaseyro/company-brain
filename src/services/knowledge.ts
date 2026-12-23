@@ -264,6 +264,84 @@ export interface ModifyResult {
  * with a new hash is created, a new review task is opened and no approval
  * carries over.
  */
+interface RevisionContent {
+  claims: BuiltClaim[];
+  entityLinks: EntityLink[];
+  evidence: EvidenceRow[];
+}
+
+/**
+ * Content of a new revision for an existing item: freshly built from input, or
+ * copied verbatim (semantics, locators, quote hashes) from the base revision.
+ */
+async function revisionContent(
+  client: PoolClient,
+  params: {
+    workspaceId: string;
+    language: string;
+    baseRevisionId: string;
+    validFrom?: string | null;
+    validUntil?: string | null;
+    claims?: ClaimInput[];
+    entityMentions?: string[];
+    evidence?: EvidenceInput[];
+  },
+): Promise<RevisionContent> {
+  let claims: BuiltClaim[];
+  let entityLinks: EntityLink[];
+  if (params.claims !== undefined || params.entityMentions !== undefined) {
+    ({ claims, entityLinks } = await buildClaims(
+      client, params.workspaceId, params.language, params.claims, params.entityMentions,
+      { validFrom: params.validFrom, validUntil: params.validUntil },
+    ));
+  } else {
+    const copiedClaims = await client.query(`SELECT * FROM knowledge_claims WHERE revision_id=$1 ORDER BY created_at`, [params.baseRevisionId]);
+    claims = copiedClaims.rows.map((claim: any) => ({
+      claimId: randomUUID(),
+      subjectEntityId: claim.subject_entity_id,
+      predicate: claim.predicate,
+      objectKind: claim.object_kind,
+      objectEntityId: claim.object_entity_id,
+      objectLiteral: claim.object_literal,
+      qualifiers: claim.qualifiers,
+      polarity: claim.polarity,
+      assertionMode: claim.assertion_mode,
+      validFrom: claim.valid_from,
+      validUntil: claim.valid_until,
+    }));
+    const copiedLinks = await client.query(
+      `SELECT entity_id, role, ordinal FROM knowledge_entity_links WHERE revision_id=$1 ORDER BY ordinal`,
+      [params.baseRevisionId],
+    );
+    entityLinks = copiedLinks.rows.map((link: any) => ({ entityId: link.entity_id, role: link.role, ordinal: link.ordinal }));
+  }
+
+  let evidence: EvidenceRow[];
+  if (params.evidence !== undefined) {
+    evidence = params.evidence.map((item) => ({
+      sourceRevisionId: item.sourceRevisionId,
+      locator: item.locator,
+      quote: item.quote,
+      extractionMethod: item.extractionMethod ?? 'HUMAN',
+    }));
+    await assertEvidenceReadable(client, evidence);
+  } else {
+    const copied = await client.query(
+      `SELECT source_revision_id, locator, quote, quote_hash, extraction_method
+         FROM knowledge_evidence WHERE revision_id=$1`,
+      [params.baseRevisionId],
+    );
+    evidence = copied.rows.map((item: any) => ({
+      sourceRevisionId: item.source_revision_id,
+      locator: item.locator,
+      quote: item.quote,
+      quoteHash: item.quote_hash,
+      extractionMethod: item.extraction_method,
+    }));
+  }
+  return { claims, entityLinks, evidence };
+}
+
 export async function modifyRevision(
   client: PoolClient,
   identity: Identity,
@@ -297,34 +375,16 @@ export async function modifyRevision(
   const validFrom = input.validFrom !== undefined ? input.validFrom : row.valid_from;
   const validUntil = input.validUntil !== undefined ? input.validUntil : row.valid_until;
 
-  let claims: BuiltClaim[];
-  let entityLinks: EntityLink[];
-  if (input.claims !== undefined || input.entityMentions !== undefined) {
-    ({ claims, entityLinks } = await buildClaims(
-      client, String(row.workspace_id), language, input.claims, input.entityMentions,
-      { validFrom, validUntil },
-    ));
-  } else {
-    const copiedClaims = await client.query(`SELECT * FROM knowledge_claims WHERE revision_id=$1 ORDER BY created_at`, [row.revision_id]);
-    claims = copiedClaims.rows.map((claim: any) => ({
-      claimId: randomUUID(),
-      subjectEntityId: claim.subject_entity_id,
-      predicate: claim.predicate,
-      objectKind: claim.object_kind,
-      objectEntityId: claim.object_entity_id,
-      objectLiteral: claim.object_literal,
-      qualifiers: claim.qualifiers,
-      polarity: claim.polarity,
-      assertionMode: claim.assertion_mode,
-      validFrom: claim.valid_from,
-      validUntil: claim.valid_until,
-    }));
-    const copiedLinks = await client.query(
-      `SELECT entity_id, role, ordinal FROM knowledge_entity_links WHERE revision_id=$1 ORDER BY ordinal`,
-      [row.revision_id],
-    );
-    entityLinks = copiedLinks.rows.map((link: any) => ({ entityId: link.entity_id, role: link.role, ordinal: link.ordinal }));
-  }
+  const { claims, entityLinks, evidence } = await revisionContent(client, {
+    workspaceId: String(row.workspace_id),
+    language,
+    baseRevisionId: String(row.revision_id),
+    validFrom,
+    validUntil,
+    claims: input.claims,
+    entityMentions: input.entityMentions,
+    evidence: input.evidence,
+  });
 
   const title = input.title ?? String(row.title);
   const content = input.content ?? String(row.content);
@@ -370,29 +430,6 @@ export async function modifyRevision(
      JSON.stringify(structured ?? {}), language, hash, row.authority, validFrom, validUntil, identity.actorId],
   );
 
-  let evidence: EvidenceRow[];
-  if (input.evidence !== undefined) {
-    evidence = input.evidence.map((item) => ({
-      sourceRevisionId: item.sourceRevisionId,
-      locator: item.locator,
-      quote: item.quote,
-      extractionMethod: item.extractionMethod ?? 'HUMAN',
-    }));
-    await assertEvidenceReadable(client, evidence);
-  } else {
-    const copied = await client.query(
-      `SELECT source_revision_id, locator, quote, quote_hash, extraction_method
-         FROM knowledge_evidence WHERE revision_id=$1`,
-      [row.revision_id],
-    );
-    evidence = copied.rows.map((item: any) => ({
-      sourceRevisionId: item.source_revision_id,
-      locator: item.locator,
-      quote: item.quote,
-      quoteHash: item.quote_hash,
-      extractionMethod: item.extraction_method,
-    }));
-  }
   await insertRevisionChildren(client, row.organization_id, revisionId, claims, entityLinks, evidence);
 
   await client.query(
@@ -418,6 +455,117 @@ export async function modifyRevision(
     reviewId,
     status: 'PENDING_REVIEW',
   };
+}
+
+export interface ProposeUpdateInput {
+  knowledgeId: string;
+  expectedCurrentRevisionId: string | null;
+  title?: string;
+  content?: string;
+  structured?: Record<string, unknown>;
+  language?: string;
+  validFrom?: string | null;
+  validUntil?: string | null;
+  claims?: ClaimInput[];
+  entityMentions?: string[];
+  evidence?: EvidenceInput[];
+  reason: string;
+}
+
+export interface ProposeUpdateResult {
+  knowledgeId: string;
+  previousRevisionId: string;
+  revisionId: string;
+  contentHash: string;
+  status: 'PENDING_REVIEW';
+  reviewRequired: true;
+}
+
+/** Corrective revision of an existing item (08 §4.9); CAS on the current revision. */
+export async function proposeUpdate(
+  client: PoolClient,
+  identity: Identity,
+  input: ProposeUpdateInput,
+  idemKey: string,
+): Promise<ProposeUpdateResult> {
+  const fp = fingerprint({ operation: 'propose_update', input });
+  const result = await withIdempotency(client, identity, idemKey, 'propose_update', fp, async () => {
+    const item = await client.query(
+      `SELECT knowledge_id, organization_id, workspace_id, current_revision_id
+         FROM knowledge_items WHERE knowledge_id=$1 FOR UPDATE`,
+      [input.knowledgeId],
+    );
+    const row = item.rows[0];
+    if (!row) fail('NOT_FOUND', 'knowledge item not found');
+    const may = await client.query(
+      `SELECT has_permission('propose', $1) OR has_permission('create', $1) AS allowed`,
+      [row.workspace_id],
+    );
+    if (!may.rows[0]?.allowed) fail('FORBIDDEN', 'propose permission required');
+    if ((row.current_revision_id ?? null) !== input.expectedCurrentRevisionId) {
+      fail('STALE_REVISION', 'expected current revision mismatch');
+    }
+    if (!row.current_revision_id) fail('CONFLICT', 'item has no current revision');
+    const baseRes = await client.query(`SELECT * FROM knowledge_revisions WHERE revision_id=$1`, [row.current_revision_id]);
+    const base = baseRes.rows[0];
+    if (!base || base.status !== 'APPROVED') fail('CONFLICT', 'current revision is not approved');
+
+    const language = input.language ?? String(base.language);
+    const validFrom = input.validFrom !== undefined ? input.validFrom : base.valid_from;
+    const validUntil = input.validUntil !== undefined ? input.validUntil : base.valid_until;
+    const { claims, entityLinks, evidence } = await revisionContent(client, {
+      workspaceId: String(row.workspace_id),
+      language,
+      baseRevisionId: String(base.revision_id),
+      validFrom,
+      validUntil,
+      claims: input.claims,
+      entityMentions: input.entityMentions,
+      evidence: input.evidence,
+    });
+    const title = input.title ?? String(base.title);
+    const content = input.content ?? String(base.content);
+    const structured = input.structured ?? base.structured;
+    const hash = contentHash({
+      title, content, structured: structured ?? {}, language,
+      validFrom: validFrom ?? null, validUntil: validUntil ?? null,
+      claims: semanticClaims(claims), entityLinks,
+    });
+
+    const next = await client.query(
+      `SELECT coalesce(max(revision_number),0)+1 AS n FROM knowledge_revisions WHERE knowledge_id=$1`,
+      [row.knowledge_id],
+    );
+    const revisionId = randomUUID();
+    await client.query(
+      `INSERT INTO knowledge_revisions(revision_id, organization_id, knowledge_id, revision_number, title, content,
+          structured, language, content_hash, authority, status, valid_from, valid_until,
+          created_by_type, created_by_id, proposal_key)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,'PENDING_REVIEW',$11,$12,$13,$14,$15)`,
+      [revisionId, row.organization_id, row.knowledge_id, Number(next.rows[0].n), title, content,
+       JSON.stringify(structured ?? {}), language, hash, base.authority, validFrom, validUntil,
+       identity.actorType, identity.actorId, idemKey],
+    );
+    await insertRevisionChildren(client, row.organization_id, revisionId, claims, entityLinks, evidence);
+    await client.query(
+      `INSERT INTO review_tasks(organization_id, target_type, target_id, revision_id, content_hash, status, workspace_id)
+       VALUES ($1,'KNOWLEDGE_REVISION',$2,$3,$4,'CREATED',$5)`,
+      [row.organization_id, row.knowledge_id, revisionId, hash, row.workspace_id],
+    );
+    await client.query(`UPDATE knowledge_items SET status='PENDING_REVIEW', updated_at=now() WHERE knowledge_id=$1`, [row.knowledge_id]);
+    await writeAuditEvent(client, identity, {
+      action: 'proposal.update_created', targetType: 'KNOWLEDGE', targetId: String(row.knowledge_id),
+      beforeHash: String(base.content_hash), afterHash: hash,
+    });
+    return {
+      value: {
+        knowledgeId: String(row.knowledge_id), previousRevisionId: String(base.revision_id),
+        revisionId, contentHash: hash, status: 'PENDING_REVIEW' as const, reviewRequired: true as const,
+      },
+      status: 202,
+    };
+  });
+  return result.value;
 }
 
 export async function getKnowledge(client: PoolClient, knowledgeId: string): Promise<unknown> {
