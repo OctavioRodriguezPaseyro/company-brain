@@ -12,6 +12,7 @@ import { reportConflict } from '../services/conflicts.js';
 import { createProposal, getKnowledge, listRevisions, proposeUpdate, search } from '../services/knowledge.js';
 import { assertAgentMayRun, assertNoLoop, reserveToolCall, withAgentConcurrency } from '../services/limits.js';
 import { proposeRelationship } from '../services/relationships.js';
+import { requestVerification } from '../services/verification.js';
 import { segmentPassages } from '../text.js';
 
 /** Pinned MCP revision; older revisions are accepted via the header, behavior is this one. */
@@ -398,6 +399,26 @@ export function writeTools(): Tool[] {
           description: z.string().min(1).max(2000),
         }).parse(args);
         return reportConflict(client, identity, input);
+      }),
+
+    tool('request_verification',
+      'Queue deterministic re-verification of approved knowledge. It cannot force a PASS outcome.',
+      {
+        type: 'object',
+        properties: {
+          idempotencyKey: uuidProp,
+          knowledgeIds: { type: 'array', items: uuidProp, minItems: 1, maxItems: 50 },
+          reason: { type: 'string' },
+        },
+        required: ['idempotencyKey', 'knowledgeIds', 'reason'],
+      },
+      async (client, identity, args) => {
+        const input = z.object({
+          idempotencyKey: z.string().uuid(),
+          knowledgeIds: z.array(z.string().uuid()).min(1).max(50),
+          reason: z.string().min(1).max(2000),
+        }).parse(args);
+        return requestVerification(client, identity, input, input.idempotencyKey);
       }),
   ];
 }

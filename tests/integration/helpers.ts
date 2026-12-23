@@ -302,8 +302,9 @@ export async function createProposal(
   if (source) {
     payload.evidence = [{
       sourceRevisionId: source.sourceRevisionId,
-      locator: { kind: 'text', offset: 0 },
-      quote: 'quoted evidence',
+      locator: { kind: 'text', charStart: 0, charEnd: 200 },
+      // createSource always starts its text with this prefix: a verifiable quote.
+      quote: 'Source content',
     }];
   }
   return api('POST', '/v1/knowledge/proposals', token, payload, {

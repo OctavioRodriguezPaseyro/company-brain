@@ -38,7 +38,8 @@ describe('MCP server: read-only tools (Phase 4 P4-2)', () => {
     const names: string[] = res.body.result.tools.map((t: any) => t.name).sort();
     expect(names).toEqual([
       'check_freshness', 'get_knowledge', 'get_related', 'get_source', 'get_workspace_context',
-      'propose_knowledge', 'propose_relationship', 'propose_update', 'report_conflict', 'search_knowledge',
+      'propose_knowledge', 'propose_relationship', 'propose_update', 'report_conflict',
+      'request_verification', 'search_knowledge',
     ]);
     expect(names.some((name) => /approve|quarantine|release|revoke|erase|delete/.test(name))).toBe(false);
     for (const tool of res.body.result.tools) expect(tool.inputSchema).toBeTruthy();

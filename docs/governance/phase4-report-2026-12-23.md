@@ -33,8 +33,11 @@
 
 ## 4. Remaining
 
-- `request_verification` tool: needs the verification engine and an insertion
-  path for agent-created jobs; deferred until verification runs exist.
+- `request_verification` tool: **done** (2026-12-23) together with a
+  deterministic verification engine (`src/services/verification.ts`): evidence
+  quotes are re-checked verbatim against source bytes; FAIL marks the item
+  STALE without clearing its approved revision; the worker executes
+  `verify_revision` jobs.
 - P4-5 (OAuth 2.1) once `OQ-004` is decided.
 - Budget counters are reserved per tool call; org-level cost counters and
   escalation notifications are not implemented yet.

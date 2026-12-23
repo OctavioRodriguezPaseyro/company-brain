@@ -6,6 +6,7 @@ import { closePool, getPool, withActor, type Identity } from './db.js';
 import { processSource } from './ingestion/pipeline.js';
 import { scanContent, shouldQuarantine } from './ingestion/scan.js';
 import { ingestSourceRevision } from './services/ingestion.js';
+import { verifyRevision } from './services/verification.js';
 import { processNextJob, reapExpiredLeases, type JobHandlers } from './services/jobs.js';
 
 /**
@@ -45,6 +46,11 @@ handlers.set('ingest_source_revision', async (client, identity, job) => {
 
 handlers.set('process_source', async (client, identity, job) => {
   await processSource(client, identity, job.payload as unknown as Parameters<typeof processSource>[2]);
+});
+handlers.set('verify_revision', async (client, identity, job) => {
+  const revisionId = (job.payload as { revisionId?: unknown }).revisionId;
+  if (typeof revisionId !== 'string') throw new Error('invalid job payload: revisionId required');
+  await verifyRevision(client, identity, revisionId);
 });
 
 const identity = (): Identity => ({

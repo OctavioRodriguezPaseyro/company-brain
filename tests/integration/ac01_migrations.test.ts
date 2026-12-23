@@ -19,6 +19,7 @@ describe('AC-1 migrations apply cleanly to a fresh PostgreSQL database', () => {
       '1700000000011_agent_conflicts',
       '1700000000012_embeddings',
       '1700000000013_erasure',
+      '1700000000014_verification',
     ]);
   });
 
