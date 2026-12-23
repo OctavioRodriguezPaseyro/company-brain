@@ -209,7 +209,10 @@ export async function quarantine(
   );
   const row = task.rows[0];
   if (!row) fail('NOT_FOUND', 'review task not found');
-  if (!['CREATED', 'ASSIGNED', 'IN_PROGRESS'].includes(String(row.status))) {
+  // A decided task is still the handle for a security action on an APPROVED
+  // revision (04 §5: APPROVED --> QUARANTINED). Pending tasks keep the old rule.
+  const decidedButApproved = String(row.status) === 'DECIDED' && String(row.revision_status) === 'APPROVED';
+  if (!['CREATED', 'ASSIGNED', 'IN_PROGRESS'].includes(String(row.status)) && !decidedButApproved) {
     fail('CONFLICT', 'review task already decided');
   }
   if (!await permission(client, 'quarantine', String(row.workspace_id))) fail('FORBIDDEN', 'quarantine permission required');
@@ -228,7 +231,7 @@ export async function quarantine(
   );
   await client.query(`UPDATE knowledge_revisions SET status='QUARANTINED' WHERE revision_id=$1`, [row.revision_id]);
   await client.query(`UPDATE knowledge_items SET status='QUARANTINED' WHERE knowledge_id=$1`, [row.target_id]);
-  await client.query(`UPDATE review_tasks SET status='DECIDED', review_id=$1 WHERE review_task_id=$2`, [reviewId, taskId]);
+  await client.query(`UPDATE review_tasks SET status='DECIDED', review_id=$1 WHERE review_task_id=$2 AND status <> 'DECIDED'`, [reviewId, taskId]);
   await writeAuditEvent(client, identity, {
     action: 'revision.quarantined', targetType: 'KNOWLEDGE', targetId: String(row.target_id), afterHash: String(row.content_hash),
   });

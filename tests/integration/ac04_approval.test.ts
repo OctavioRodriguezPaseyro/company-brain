@@ -133,3 +133,26 @@ describe('AC-6 separation of duties', () => {
     expect(res.status).toBe(403);
   });
 });
+
+describe('security actions on approved revisions (CB-24)', () => {
+  it('quarantines an approved revision through its decided task, keeping the approval review', async () => {
+    const proposal = await createProposal(OWNER_TOKEN, { type: 'NOTE' });
+    const task = await findTaskFor(proposal.body.knowledgeId);
+    const approval = await api('POST', `/v1/review-tasks/${task.review_task_id}/approve`, REVIEWER_TOKEN, {
+      expectedCurrentRevisionId: null,
+    });
+    expect(approval.status).toBe(200);
+
+    const res = await api('POST', `/v1/review-tasks/${task.review_task_id}/quarantine`, OWNER_TOKEN, {
+      securityRationale: 'source compromised',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('QUARANTINED');
+
+    const item = await admin.query('SELECT status FROM knowledge_items WHERE knowledge_id=$1', [proposal.body.knowledgeId]);
+    expect(item.rows[0].status).toBe('QUARANTINED');
+    const kept = await admin.query('SELECT review_id, status FROM review_tasks WHERE review_task_id=$1', [task.review_task_id]);
+    expect(kept.rows[0].status).toBe('DECIDED');
+    expect(kept.rows[0].review_id).toBe(approval.body.reviewId);
+  });
+});
