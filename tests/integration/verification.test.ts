@@ -25,7 +25,13 @@ describe('verification engine (Phase 2 evidence checks, Phase 4 request_verifica
 
   it('marks the item STALE on mismatch without clearing its approved revision', async () => {
     const item = await createApprovedItem(OWNER_TOKEN, { type: 'FACT' });
-    await admin.query(`UPDATE knowledge_evidence SET quote='this text is not in the source' WHERE revision_id=$1`, [item.revisionId]);
+    // Evidence is immutable: add a fabricated row instead of editing the real one.
+    await admin.query(
+      `INSERT INTO knowledge_evidence(organization_id, revision_id, source_revision_id, locator, quote, quote_hash, extraction_method)
+       SELECT organization_id, revision_id, source_revision_id, locator, 'this text is not in the source', repeat('a',64), extraction_method
+         FROM knowledge_evidence WHERE revision_id=$1 LIMIT 1`,
+      [item.revisionId],
+    );
     const id = service();
     const result = await asCommitted(context(id), (c) => verifyRevision(c, id, item.revisionId));
     expect(result.outcome).toBe('FAIL');
